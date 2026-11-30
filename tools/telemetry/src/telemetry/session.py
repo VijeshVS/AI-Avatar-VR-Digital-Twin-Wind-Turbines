@@ -88,6 +88,10 @@ class SessionState:
         # Active Scenario Lab injections; never exposed directly to the predictor.
         self.injections: InjectionStore = InjectionStore()
 
+        # Optional hook so the fleet registry can drop its per-tick caches when
+        # the scenario or injection set changes. Set by the service at startup.
+        self.on_reset: Callable[[], None] | None = None
+
     # -- clock -------------------------------------------------------------
 
     def current_elapsed(self) -> float:
@@ -121,6 +125,8 @@ class SessionState:
         self.last_elapsed_s = -1.0
         self.previous_health.clear()
         self.smoothed_health.clear()
+        if self.on_reset is not None:
+            self.on_reset()
 
     def select(self, scenario: str, reset_t: bool = True) -> None:
         """Switch the fault programme and, by default, restart its ramp."""

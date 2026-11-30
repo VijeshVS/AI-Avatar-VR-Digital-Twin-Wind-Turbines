@@ -19,7 +19,7 @@ import json
 import queue
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ..models import DEFAULT_TURBINE_ID, Sample
 from .engine import PredictorEngine
@@ -46,7 +46,7 @@ class PredictorRegistry:
         self._high_tick: dict[str, int] = {}
         self._current_key: dict[str, tuple[str, int]] = {}
         self._published: dict[str, set[str]] = {}
-        self._subscribers: dict[queue.Queue[Alert], str] = {}
+        self._subscribers: dict[queue.Queue[Alert], frozenset[str] | None] = {}
         self._lock = threading.RLock()
 
     # -- engine lifecycle --------------------------------------------------
@@ -178,8 +178,8 @@ class PredictorRegistry:
                 if not event_id or event_id in published:
                     continue
                 published.add(event_id)
-                for subscriber, owner in self._subscribers.items():
-                    if owner != turbine_id:
+                for subscriber, owners in self._subscribers.items():
+                    if owners is not None and turbine_id not in owners:
                         continue
                     try:
                         subscriber.put_nowait(Alert(turbine_id, event))
@@ -189,11 +189,26 @@ class PredictorRegistry:
 
     # -- SSE / event log ---------------------------------------------------
 
-    def subscribe(self, turbine_id: str) -> queue.Queue[Alert]:
-        """Create an independent, turbine-filtered stream for one client."""
+    def subscribe(
+        self,
+        turbine_id: str | None = DEFAULT_TURBINE_ID,
+        *,
+        turbine_ids: Iterable[str] | None = None,
+    ) -> queue.Queue[Alert]:
+        """Create an independent stream for one turbine, a set, or the fleet.
+
+        ``turbine_id=None`` with no ``turbine_ids`` subscribes to every turbine;
+        that is how the console's site filter avoids one connection per machine.
+        """
+        if turbine_ids is not None:
+            owners: frozenset[str] | None = frozenset(turbine_ids)
+        elif turbine_id is not None:
+            owners = frozenset({turbine_id})
+        else:
+            owners = None
         subscriber: queue.Queue[Alert] = queue.Queue(maxsize=512)
         with self._lock:
-            self._subscribers[subscriber] = turbine_id
+            self._subscribers[subscriber] = owners
         return subscriber
 
     def unsubscribe(self, subscriber: queue.Queue[Alert]) -> None:

@@ -17,10 +17,54 @@
   </header>
 
   <main>
+    <section class="panel fleet" id="fleet">
+      <div class="panel-head">
+        <div class="lab-title-row">
+          <h2>FLEET</h2>
+          <span class="chip tool" id="fleet-count">loading…</span>
+        </div>
+        <span class="hint">ranked worst-first · click a row to inspect that turbine</span>
+      </div>
+
+      <div class="fleet-controls">
+        <label class="lab-field">
+          <span>Site filter</span>
+          <select id="fleet-site" aria-label="Site filter"></select>
+        </label>
+        <label class="lab-field">
+          <span>Sort</span>
+          <select id="fleet-sort" aria-label="Fleet sort">
+            <option value="risk">risk (worst first)</option>
+            <option value="site">site, then risk</option>
+            <option value="id">turbine id</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="fleet-table-wrap">
+        <table class="fleet-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Turbine</th>
+              <th>Site</th>
+              <th>Health</th>
+              <th>Worst component</th>
+              <th>TTF</th>
+              <th>Events</th>
+            </tr>
+          </thead>
+          <tbody id="fleet-rows">
+            <tr><td colspan="7" class="hint">Loading fleet…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="panel-head">
         <h2>COMPONENTS</h2>
-        <span class="hint">click a card to point the twin at it</span>
+        <span class="hint" id="detail-title">selected turbine · click a card to point the twin at it</span>
       </div>
       <div id="cards" class="cards"></div>
       <div id="sensor-banner" class="banner" hidden></div>
@@ -70,6 +114,11 @@
       </div>
 
       <form id="lab-form" class="lab-controls">
+        <label class="lab-field">
+          <span>Turbine</span>
+          <select id="lab-turbine" aria-label="Target turbine"></select>
+        </label>
+
         <label class="lab-field">
           <span>Fault / Event / Modifier</span>
           <select id="lab-type" aria-label="Injection type"></select>

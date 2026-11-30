@@ -38,15 +38,14 @@ from . import health as health_mod
 from . import injection as injection_mod
 from . import prognosis as prognosis_mod
 from . import simulation
+from .fleet import FleetRegistry, UnknownSiteError, UnknownTurbineError
 from .models import (
     COMPONENT_IDS,
     DEFAULT_TURBINE_ID,
-    SCHEMA_VERSION,
-    ComponentHealth,
     Sample,
     TelemetryFrame,
 )
-from .predictor.registry import PredictorRegistry, make_injection_fingerprint
+from .predictor.registry import make_injection_fingerprint
 from .session import SessionState
 
 
@@ -85,9 +84,6 @@ if STATIC_DIR.is_dir():
 # The engine samples once per asset-hour. In simulation time that is 0.125 s,
 # i.e. 8 ticks per simulated second. Declared here for the wire ``tick`` field.
 SAMPLE_RATE_HZ = 1.0 / simulation.SIM_SECONDS_PER_ASSET_HOUR
-# Exponential smoothing on the reported health. Real condition monitoring filters
-# before alarming, and the avatar must not flicker amber/red on sensor noise.
-SMOOTHING_ALPHA = 0.3
 
 
 class ScenarioSelection(BaseModel):
@@ -155,20 +151,38 @@ class ImportScenarioRequest(BaseModel):
     injections: list[dict[str, Any]]
 
 
+fleet_registry = FleetRegistry()
 state = SessionState()
-predictor = PredictorRegistry()
+# The registry exposes the shared predictor engine; every turbine has its own
+# engine inside it.
+predictor = fleet_registry.predictor
+# Scenario and injection changes invalidate the per-tick fleet caches too.
+state.on_reset = fleet_registry.reset
+
+
+def _require_turbine(turbine_id: str | None) -> str:
+    target = turbine_id or DEFAULT_TURBINE_ID
+    if not fleet_registry.fleet.has_turbine(target):
+        raise HTTPException(status_code=404, detail=f"unknown turbine '{target}'")
+    return target
+
+
+def _require_site(site_id: str) -> str:
+    if not fleet_registry.fleet.has_site(site_id):
+        raise HTTPException(status_code=404, detail=f"unknown site '{site_id}'")
+    return site_id
 
 
 def _update_shared_prediction() -> None:
     """Feed the shared clock through the same seek-safe measured stream."""
-    turbine_id = DEFAULT_TURBINE_ID
+    turbine_id = fleet_registry.default_turbine_id
     target = state.scenario
     active_injections = state.injections.for_turbine(turbine_id)
     tick = simulation.tick_index_at(state.current_elapsed())
 
     def source(index: int) -> Sample:
-        return simulation.sample_at_tick(
-            index, target, turbine_id=turbine_id, injections=active_injections
+        return fleet_registry.sample_at_tick(
+            turbine_id, index, target, active_injections
         )
 
     predictor.update(
@@ -180,42 +194,14 @@ def _update_shared_prediction() -> None:
     )
 
 
-def _smooth(component, streaming: bool, turbine_id: str) -> ComponentHealth:
-    """Blend the raw score towards the previous value when streaming.
-
-    Smoothing state is keyed by ``(turbine_id, component_id)`` so two turbines
-    never inherit each other's trend.
-    """
-    key = (turbine_id, component.id)
-    if not streaming:
-        state.smoothed_health[key] = component.health
-        return component
-
-    previous = state.smoothed_health.get(key)
-    if previous is None:
-        state.smoothed_health[key] = component.health
-        return component
-
-    alpha = SMOOTHING_ALPHA
-    blended = previous + alpha * (component.health - previous)
-    state.smoothed_health[key] = blended
-    return ComponentHealth(
-        id=component.id,
-        label=component.label,
-        health=blended,
-        state=health_mod.state_for(blended),
-        trend=component.trend,
-        factors=component.factors,
-    )
-
-
 def _sample_for_prognosis(tick_t: float, scenario: str, turbine_id: str) -> Sample:
     """Telemetry stream sampler handed to prognosis; never exposes injections."""
-    return simulation.sample_at_tick(
+    target = turbine_id or fleet_registry.default_turbine_id
+    return fleet_registry.sample_at_tick(
+        target,
         simulation.tick_index_at(tick_t),
         scenario,
-        turbine_id=turbine_id,
-        injections=state.injections.for_turbine(turbine_id),
+        state.injections.for_turbine(target),
     )
 
 
@@ -228,98 +214,23 @@ def frame_at(
     if target not in simulation.SCENARIOS:
         raise HTTPException(status_code=404, detail=f"unknown scenario '{target}'")
 
-    turbine_id = turbine_id or DEFAULT_TURBINE_ID
-    requested = max(0.0, elapsed_s)
-    active_injections = state.injections.for_turbine(turbine_id)
-    sample = simulation.sample_at(
-        requested, target, turbine_id=turbine_id, injections=active_injections
+    turbine = turbine_id or fleet_registry.default_turbine_id
+    frame = fleet_registry.frame_at(
+        turbine,
+        elapsed_s,
+        target,
+        state.injections.for_turbine(turbine),
     )
-    elapsed = sample.elapsed_s
-
-    streaming = elapsed >= state.last_elapsed_s
-    previous = {
-        component_id: health
-        for (owner, component_id), health in state.previous_health.items()
-        if streaming and owner == turbine_id
-    }
-
-    # Health is computed from the measured values only. A stuck or noisy sensor
-    # can move this score; the true state is never passed to the scorer.
-    components = tuple(
-        _smooth(component, streaming, turbine_id)
-        for component in health_mod.score_sample(sample, previous)
-    )
-
-    state.scenario = target
-    state.last_elapsed_s = elapsed
-    # Replace only this turbine's rows; other turbines keep their own trend.
-    state.previous_health = {
-        key: value
-        for key, value in state.previous_health.items()
-        if key[0] != turbine_id
-    } | {(turbine_id, component.id): component.health for component in components}
-
-    healthy_asset = (
-        simulation.SCENARIOS[target].healthy_asset
-        and not injection_mod.has_physical_fault(active_injections, sample.asset_time_h)
-    )
-
-    # Phase-2 predictor: tick on every frame (measured signals only).  The
-    # registry replays from t=0 on a backward seek or injection change, using
-    # the same deterministic sample source, so the result never depends on how
-    # the operator navigated to this moment.
-    inj_fp = make_injection_fingerprint(
-        [inj.to_dict() for inj in active_injections]
-    )
-    predictor.update(
-        sample,
-        injection_fingerprint=inj_fp,
-        sample_source=lambda tick: simulation.sample_at_tick(
-            tick,
-            target,
-            turbine_id=turbine_id,
-            injections=active_injections,
-        ),
-    )
-
-    return TelemetryFrame(
-        schema_version=SCHEMA_VERSION,
-        turbine_id=turbine_id,
-        tick=sample.tick,
-        asset_time_h=sample.asset_time_h,
-        elapsed_s=elapsed,
-        scenario=target,
-        healthy_asset=healthy_asset,
-        environment=simulation.environment_from(sample.measured),
-        signals=sample.signals,
-        components=components,
-    )
+    # Keep the legacy scalar fresh for callers that inspect session state.
+    state.last_elapsed_s = frame.elapsed_s
+    return frame
 
 
 def _predictions_for_frame(frame: TelemetryFrame):
     """Return predictor state aligned to exactly the frame's tick and stream."""
-    current = predictor.current(frame.turbine_id)
-    if current and all(
-        prognosis.asset_time_h == frame.asset_time_h for prognosis in current.values()
-    ):
-        return current
-
-    active_injections = state.injections.for_turbine(frame.turbine_id)
-
-    def source(tick: int) -> Sample:
-        return simulation.sample_at_tick(
-            tick,
-            frame.scenario,
-            turbine_id=frame.turbine_id,
-            injections=active_injections,
-        )
-
-    return predictor.update(
-        source(frame.tick),
-        injection_fingerprint=make_injection_fingerprint(
-            [inj.to_dict() for inj in active_injections]
-        ),
-        sample_source=source,
+    return fleet_registry.predictions_for_frame(
+        frame,
+        state.injections.for_turbine(frame.turbine_id),
     )
 
 
@@ -351,6 +262,49 @@ def scenarios() -> dict[str, list[dict[str, object]]]:
     }
 
 
+# -- Phase-4 fleet endpoints -------------------------------------------------
+
+
+@app.get("/api/sites")
+def list_sites() -> dict[str, object]:
+    """Sites with turbine counts and ids, for the console selectors."""
+    return fleet_registry.fleet.to_dict()
+
+
+@app.get("/api/sites/{site_id}/turbines")
+def list_site_turbines(site_id: str) -> dict[str, object]:
+    """Turbines belonging to one site, with their fleet configuration."""
+    site = fleet_registry.fleet.site(_require_site(site_id))
+    return {
+        "site": site.to_dict(),
+        "turbines": [turbine.to_dict() for turbine in site.turbines],
+    }
+
+
+@app.get("/api/fleet/risk")
+def fleet_risk(site: str | None = None, t: float | None = None) -> dict[str, object]:
+    """All turbines ranked worst-first, optionally filtered to one site.
+
+    This endpoint uses the deterministic health trend and the cached predictor
+    snapshot; it never replays twenty predictor engines on a single poll.
+    """
+    if site is not None:
+        _require_site(site)
+    elapsed = t if t is not None else state.current_elapsed()
+    rows = fleet_registry.ranked_risk(
+        elapsed,
+        state.scenario,
+        lambda turbine_id: state.injections.for_turbine(turbine_id),
+        site_id=site,
+    )
+    return {
+        "scenario": state.scenario,
+        "t": round(elapsed, 2),
+        "turbine_count": len(rows),
+        "turbines": rows,
+    }
+
+
 @app.get("/api/telemetry")
 def telemetry(
     t: float | None = None,
@@ -368,6 +322,23 @@ def telemetry(
     current = _predictions_for_frame(frame)
     # Only attach a snapshot from the same tick: another client may have
     # requested a different time while this request was being served.
+    if all(p.asset_time_h == frame.asset_time_h for p in current.values()):
+        payload["predictions"] = [p.to_dict() for p in current.values()]
+    return JSONResponse(payload)
+
+
+@app.get("/api/turbines/{turbine_id}/telemetry")
+def turbine_telemetry(
+    turbine_id: str,
+    t: float | None = None,
+    scenario: str | None = None,
+) -> JSONResponse:
+    """Phase-4 path form of ``/api/telemetry``: the id is in the URL."""
+    target = _require_turbine(turbine_id)
+    elapsed = t if t is not None else state.current_elapsed()
+    frame = frame_at(elapsed, scenario, target)
+    payload = frame.to_dict()
+    current = _predictions_for_frame(frame)
     if all(p.asset_time_h == frame.asset_time_h for p in current.values()):
         payload["predictions"] = [p.to_dict() for p in current.values()]
     return JSONResponse(payload)
@@ -477,34 +448,65 @@ def set_session(command: SessionCommand) -> dict[str, object]:
     return state.snapshot()
 
 
-@app.get("/api/state")
-def state_snapshot(turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, object]:
-    """Everything a console needs in one coherent snapshot.
+def _snapshot_payload(turbine_id: str, *, strict: bool = False) -> dict[str, object]:
+    """One coherent session/frame/prognosis snapshot for a turbine.
 
-    The frame and the prognosis are computed at the same instant as the session
-    time, so the page can never show health from one moment next to a clock from
-    another.
+    The frame, the deterministic trend and the predictor snapshot all come from
+    the same instant and the same cached tick.
     """
+    target = _require_turbine(turbine_id) if strict else (turbine_id or DEFAULT_TURBINE_ID)
     elapsed = state.current_elapsed()
-    frame = frame_at(elapsed, state.scenario, turbine_id)
-    estimate = prognosis_mod.estimate(
-        frame.elapsed_s,
-        frame.scenario,
-        {c.id: c.health for c in frame.components},
-        turbine_id=frame.turbine_id,
-        sample_at_t=_sample_for_prognosis,
+    snapshot = fleet_registry.snapshot_at(
+        target,
+        elapsed,
+        state.scenario,
+        state.injections.for_turbine(target),
     )
 
     session = state.snapshot()
-    session["t"] = round(frame.elapsed_s, 2)
-    predictions = _predictions_for_frame(frame)
+    session["t"] = round(snapshot.frame.elapsed_s, 2)
+    state.last_elapsed_s = snapshot.frame.elapsed_s
     return {
         "session": session,
-        "frame": frame.to_dict(),
-        "prognosis": estimate.to_dict(),
+        "frame": snapshot.frame.to_dict(),
+        "prognosis": snapshot.prognosis.to_dict(),
         "predictions": {
-            component: prognosis.to_dict()
-            for component, prognosis in predictions.items()
+            component: prediction.to_dict()
+            for component, prediction in snapshot.predictions.items()
+        },
+    }
+
+
+@app.get("/api/state")
+def state_snapshot(turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, object]:
+    """Legacy single-turbine snapshot; defaults to the first fleet turbine."""
+    return _snapshot_payload(turbine_id)
+
+
+@app.get("/api/turbines/{turbine_id}/state")
+def turbine_state(turbine_id: str) -> dict[str, object]:
+    """Phase-4 path form of ``/api/state`` for one turbine."""
+    return _snapshot_payload(turbine_id, strict=True)
+
+
+@app.get("/api/turbines/{turbine_id}/prognosis")
+def turbine_prognosis(
+    turbine_id: str,
+    t: float | None = None,
+    scenario: str | None = None,
+) -> dict[str, object]:
+    """Predictor prognoses per component for one turbine."""
+    target = _require_turbine(turbine_id)
+    elapsed = t if t is not None else state.current_elapsed()
+    frame = frame_at(elapsed, scenario, target)
+    current = _predictions_for_frame(frame)
+    return {
+        "turbine_id": target,
+        "tick": frame.tick,
+        "asset_time_h": round(frame.asset_time_h, 4),
+        "components": {
+            component: prediction.to_dict()
+            for component, prediction in current.items()
         },
     }
 
@@ -590,6 +592,7 @@ def list_injections(turbine_id: str | None = None) -> dict[str, object]:
 @app.post("/api/inject")
 def create_injection(request: InjectionRequest) -> dict[str, object]:
     """Validate and register an injection; resolves 'now' to current asset time."""
+    turbine_id = _require_turbine(request.turbine_id)
     now_h = simulation.asset_time_hours(state.current_elapsed())
     progression = (
         request.progression.model_dump() if request.progression is not None else None
@@ -602,13 +605,13 @@ def create_injection(request: InjectionRequest) -> dict[str, object]:
             now_asset_h=now_h,
             progression=progression,
             params=request.params,
-            turbine_id=request.turbine_id,
+            turbine_id=turbine_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state.clear_health_cache()
-    predictor.invalidate(request.turbine_id)
+    predictor.invalidate(turbine_id)
     return inj.to_dict()
 
 
@@ -618,6 +621,8 @@ def reset_injections(
 ) -> dict[str, object]:
     """Clear active injections and return the simulation to clean nominal."""
     turbine_id = request.turbine_id if request is not None else None
+    if turbine_id is not None:
+        turbine_id = _require_turbine(turbine_id)
     reset_t = request.reset_t if request is not None else False
     state.injections.clear(turbine_id)
     predictor.invalidate(turbine_id)
@@ -644,6 +649,10 @@ def import_injections(request: ImportScenarioRequest) -> dict[str, object]:
         raise HTTPException(
             status_code=422, detail=f"unknown scenario '{request.scenario}'"
         )
+    for raw in request.injections:
+        if isinstance(raw, dict) and raw.get("turbine_id") is not None:
+            target = _require_turbine(str(raw["turbine_id"]))
+            raw["turbine_id"] = target
     now_h = simulation.asset_time_hours(state.current_elapsed())
     try:
         imported = state.injections.import_payload(
@@ -689,31 +698,64 @@ def delete_injection(injection_id: str) -> dict[str, object]:
 @app.get("/api/predictions")
 def predictions(turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, object]:
     """Current predictor prognoses per component for the given turbine."""
-    frame = frame_at(state.current_elapsed(), state.scenario, turbine_id)
+    target = turbine_id or DEFAULT_TURBINE_ID
+    frame = frame_at(state.current_elapsed(), state.scenario, target)
     current = _predictions_for_frame(frame)
     return {
-        "turbine_id": turbine_id,
+        "turbine_id": target,
         "components": {comp: prog.to_dict() for comp, prog in current.items()},
     }
 
 
 @app.get("/api/events/log")
-def events_log(turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, object]:
-    """Full event history for the given turbine."""
+def events_log(
+    turbine_id: str = DEFAULT_TURBINE_ID, site: str | None = None
+) -> dict[str, object]:
+    """Full event history for one turbine, or every turbine at a site."""
+    if site is not None:
+        site_id = _require_site(site)
+        turbine_ids = sorted(fleet_registry.fleet.turbine_ids_for_site(site_id))
+        events = [
+            {"turbine_id": tid, **event}
+            for tid in turbine_ids
+            for event in predictor.event_history(tid)
+        ]
+        events.sort(key=lambda event: event.get("asset_time", 0.0))
+        return {
+            "site_id": site_id,
+            "turbine_ids": turbine_ids,
+            "events": events,
+        }
+
+    target = turbine_id or DEFAULT_TURBINE_ID
     return {
-        "turbine_id": turbine_id,
-        "events": predictor.event_history(turbine_id),
+        "turbine_id": target,
+        "events": predictor.event_history(target),
     }
 
 
 @app.get("/api/events")
-async def events_sse(turbine_id: str = DEFAULT_TURBINE_ID) -> StreamingResponse:
+async def events_sse(
+    turbine_id: str | None = None, site: str | None = None
+) -> StreamingResponse:
     """Server-Sent Events stream of predictor alert events.
 
-    Clients subscribe with ``EventSource('/api/events')``.  Each new event is
-    emitted once as a JSON payload; the client appends it to its own log.
+    Clients subscribe with ``EventSource('/api/events')``.  Filter with
+    ``?turbine_id=T3`` or ``?site=site-b``; with neither, the legacy default
+    turbine is used.  Each new event is emitted once as a JSON payload.
     ``: keepalive`` comments keep idle proxies from closing the connection.
     """
+    if site is not None:
+        site_id = _require_site(site)
+        subscriber_kwargs: dict[str, object] = {
+            "turbine_id": None,
+            "turbine_ids": fleet_registry.fleet.turbine_ids_for_site(site_id),
+        }
+    else:
+        subscriber_kwargs = {
+            "turbine_id": turbine_id or DEFAULT_TURBINE_ID,
+        }
+
     def _next(timeout: float):
         try:
             return alerts.get(timeout=timeout)
@@ -722,7 +764,7 @@ async def events_sse(turbine_id: str = DEFAULT_TURBINE_ID) -> StreamingResponse:
 
     async def _generator():
         nonlocal alerts
-        alerts = predictor.subscribe(turbine_id)
+        alerts = predictor.subscribe(**subscriber_kwargs)
         try:
             yield ": connected\n\n"
             while True:
