@@ -79,7 +79,41 @@ namespace Vrar.Turbine
         /// <summary>Root object with the turbine rig and every avatar attached.</summary>
         public static TurbineRig Build(string name = "WindTurbineRig")
         {
-            GameObject root = new GameObject(name);
+            return Build(null, Vector3.zero, 0f, null, name);
+        }
+
+        /// <summary>
+        /// One machine of a fleet: its own id, standing at a position in the site.
+        ///
+        /// Phase 7 swaps the primitive meshes for imported ones in here and
+        /// nowhere else — the call only promises an id, a place to stand and a
+        /// yaw, and everything downstream (rig, avatars, beacon, telemetry client)
+        /// reads the id back off the returned rig.
+        /// </summary>
+        /// <param name="turbineId">Machine id used by the service, e.g. "T7".</param>
+        /// <param name="position">World position of the tower foot.</param>
+        /// <param name="yawDegrees">Yaw of the whole machine, from the site wind direction.</param>
+        /// <param name="parent">Site container; null for a scene-root machine.</param>
+        /// <param name="name">Root object name, defaulting to the machine id.</param>
+        public static TurbineRig Build(
+            string turbineId, Vector3 position, float yawDegrees = 0f, Transform parent = null,
+            string name = null)
+        {
+            GameObject root = new GameObject(
+                string.IsNullOrEmpty(name) ? (turbineId ?? "WindTurbineRig") : name);
+
+            if (parent != null)
+            {
+                root.transform.SetParent(parent, false);
+            }
+
+            root.transform.position = position;
+            root.transform.rotation = Quaternion.Euler(0f, yawDegrees, 0f);
+
+            if (!string.IsNullOrEmpty(turbineId))
+            {
+                root.AddComponent<TurbineIdentity>().Configure(turbineId);
+            }
 
             // Structural members are grey: they are the machine, not the avatars.
             Material structure = FlatMaterial(new Color(0.86f, 0.87f, 0.89f));

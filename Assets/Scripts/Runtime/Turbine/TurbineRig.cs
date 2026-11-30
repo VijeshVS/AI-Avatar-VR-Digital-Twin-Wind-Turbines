@@ -24,13 +24,20 @@ namespace Vrar.Turbine
         private Transform _rotor;
         private Transform _bladeSet;
         private Quaternion[] _bladeRestRotations = Array.Empty<Quaternion>();
+        private string _identityId;
 
         public IReadOnlyList<ComponentAvatar> Avatars => _avatars;
         public Transform Rotor => _rotor;
         public TelemetryFrame LastFrame { get; private set; }
 
-        /// <summary>Identity of the machine this rig is displaying.</summary>
-        public string TurbineId => LastFrame?.TurbineIdOr("T1") ?? "T1";
+        /// <summary>
+        /// Identity of the machine this rig is displaying: the id it was built
+        /// with, or for a lone rig, whatever the payload says.
+        /// </summary>
+        public string TurbineId =>
+            string.IsNullOrEmpty(_identityId)
+                ? (LastFrame?.TurbineIdOr("T1") ?? "T1")
+                : _identityId;
 
         /// <summary>Machine time of the last frame, in asset-hours.</summary>
         public float AssetTimeH => LastFrame?.asset_time_h ?? 0f;
@@ -87,6 +94,11 @@ namespace Vrar.Turbine
 
             _rotor = FindDeep("Rotor") ?? _rotor;
             _bladeSet = FindDeep("BladeSet") ?? _bladeSet;
+            TurbineIdentity identity = GetComponentInParent<TurbineIdentity>() ?? GetComponent<TurbineIdentity>();
+            if (identity != null && !string.IsNullOrEmpty(identity.TurbineId))
+            {
+                _identityId = identity.TurbineId;
+            }
 
             if (_bladeSet != null)
             {
@@ -126,10 +138,34 @@ namespace Vrar.Turbine
             return _byId.TryGetValue(componentId, out ComponentAvatar avatar) ? avatar : null;
         }
 
+        /// <summary>
+        /// Does this frame belong on this machine?
+        ///
+        /// A fleet rig is built with an id, and a rig that would happily apply
+        /// "T1's" health to the machine standing at T9's position is the one way a
+        /// fleet gets everything wrong at once. A rig built without an identity
+        /// accepts anything, which is what keeps the single-turbine PoC scene
+        /// working unchanged.
+        /// </summary>
+        public bool Accepts(TelemetryFrame frame)
+        {
+            if (frame == null || string.IsNullOrEmpty(_identityId))
+            {
+                return true;
+            }
+
+            if (string.IsNullOrEmpty(frame.turbine_id))
+            {
+                return false;
+            }
+
+            return frame.turbine_id == _identityId;
+        }
+
         /// <summary>Push one telemetry frame into the scene graph.</summary>
         public void Apply(TelemetryFrame frame)
         {
-            if (frame == null)
+            if (frame == null || !Accepts(frame))
             {
                 return;
             }
