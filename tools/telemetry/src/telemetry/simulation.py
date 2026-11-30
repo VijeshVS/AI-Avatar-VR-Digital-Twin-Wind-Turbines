@@ -63,6 +63,18 @@ ASSET_HOURS_PER_SIM_SECOND = 8.0
 SIM_SECONDS_PER_ASSET_HOUR = 1.0 / ASSET_HOURS_PER_SIM_SECOND
 
 DEFAULT_TURBINE_SEED = 1
+# Golden-ratio step keeps neighbouring turbine phases far apart without a
+# random table: turbine 1 is the legacy default and keeps phase 0.
+_TURBINE_PHASE_STEP = 0.6180339887498949
+
+
+def turbine_phase(turbine_seed: int) -> float:
+    """Seed-derived phase offset used to decorrelate per-turbine noise.
+
+    The first turbine (seed 1) returns ``0.0`` so pre-fleet recordings and the
+    checked-in golden fixture stay byte-identical.
+    """
+    return (int(turbine_seed) - DEFAULT_TURBINE_SEED) * _TURBINE_PHASE_STEP
 
 
 @dataclass(frozen=True)
@@ -202,10 +214,14 @@ def _noise(t: float, seed: float, scale: float) -> float:
     )
 
 
-def wind_speed(t: float) -> float:
-    """Mean wind with a slow ramp, gusts and a veer."""
+def wind_speed(t: float, phase: float = 0.0, noise_scale: float = 1.0) -> float:
+    """Mean wind with a slow ramp, gusts and a veer.
+
+    ``phase`` and ``noise_scale`` let each turbine in a fleet sit in slightly
+    different weather while the legacy turbine (phase 0, scale 1) is unchanged.
+    """
     ramp = 7.5 + 4.5 * _smoothstep(0.0, 45.0, t)
-    gust = _noise(t, 3.0, 1.8) + 0.9 * math.sin(0.17 * t)
+    gust = _noise(t, 3.0 + phase, 1.8 * noise_scale) + 0.9 * math.sin(0.17 * t)
     return _clamp(ramp + gust, CUT_IN_MS, CUT_OUT_MS - 2.0)
 
 
@@ -389,39 +405,53 @@ def _nominal_values(
     t: float,
     wind_delta: float = 0.0,
     ambient_delta: float = 0.0,
+    turbine_seed: int = DEFAULT_TURBINE_SEED,
+    noise_scale: float = 1.0,
+    wind_offset_ms: float = 0.0,
 ) -> tuple[dict[str, float], dict[str, float]]:
-    """Healthy machine state at time ``t`` plus the internal values modifiers need."""
-    wind = wind_speed(t)
-    if wind_delta != 0.0:
-        wind = _clamp(wind + wind_delta, 0.0, CUT_OUT_MS + 2.0)
+    """Healthy machine state at time ``t`` plus the internal values modifiers need.
+
+    ``turbine_seed``, ``noise_scale`` and ``wind_offset_ms`` are the fleet knobs:
+    every turbine runs the same model, but starts from a different noise phase, a
+    different sensor-noise amplitude and a small site-position wind bias.
+    """
+    phase = turbine_phase(turbine_seed)
+    scale = max(0.0, float(noise_scale))
+
+    def noise(base_seed: float, amount: float) -> float:
+        return _noise(t, base_seed + phase, amount * scale)
+
+    wind = wind_speed(t, phase=phase, noise_scale=scale)
+    if wind_delta != 0.0 or wind_offset_ms != 0.0:
+        wind = _clamp(wind + wind_delta + wind_offset_ms, 0.0, CUT_OUT_MS + 2.0)
     rpm_base = rotor_rpm(wind)
-    ambient = 9.0 + 4.0 * _noise(t, 11.0, 1.0) + 0.02 * t + ambient_delta
+    ambient = 9.0 + 4.0 * noise(11.0, 1.0) + 0.02 * t + ambient_delta
 
     load_fraction = _clamp(rpm_base / RATED_RPM, 0.0, 1.0)
     # Oil temperature rides on load: baseline rise over ambient at idle plus a
     # load term. Health is judged on the rise above that baseline, not on
     # absolute degrees, so a cold morning is not scored as a fault.
     expected_gearbox_temp = ambient + GEARBOX_BASELINE_RISE_C + 18.0 * load_fraction
-    gearbox_temp = expected_gearbox_temp + _noise(t, 5.0, 0.4)
+    gearbox_temp = expected_gearbox_temp + noise(5.0, 0.4)
     gearbox_temp_rise = gearbox_temp - expected_gearbox_temp
 
     gearbox_vib = 1.4 + 1.1 * _clamp(rpm_base / RATED_RPM, 0.0, 1.0)
-    gearbox_vib += _noise(t, 7.0, 0.12)
+    gearbox_vib += noise(7.0, 0.12)
 
     generator_temp = 61.0 + 34.0 * _clamp(rpm_base / RATED_RPM, 0.0, 1.0)
-    generator_temp += _noise(t, 13.0, 0.6)
+    generator_temp += noise(13.0, 0.6)
 
     blade_pass_hz = BLADE_PASS_PER_REV * rpm_base / 60.0
     rotor_angle = rotor_angle_rad(t)
 
     nacelle_vib = 0.6 + 0.9 * _clamp(rpm_base / RATED_RPM, 0.0, 1.0)
-    nacelle_vib += _noise(t, 17.0, 0.1)
+    nacelle_vib += noise(17.0, 0.1)
 
-    yaw = 187.0 + 6.0 * _noise(t, 19.0, 0.5)
+    yaw = 187.0 + 6.0 * noise(19.0, 0.5)
 
     pitch_target = -0.5
-    pitch_angle = pitch_target + 0.8 * _noise(t, 23.0, 0.2)
-    pitch_error = 0.25 + _noise(t, 29.0, 0.15)
+    pitch_angle = pitch_target + 0.8 * noise(23.0, 0.2)
+    pitch_error = 0.25 + noise(29.0, 0.15)
 
     pitch_power_factor = 1.0 - 0.0045 * max(0.0, pitch_angle - pitch_target)
     expected_power_kw = active_power(wind, rpm_base, 1.0)
@@ -430,8 +460,8 @@ def _nominal_values(
 
     # The main bearing has its own sensors now: Phase 1's bearing-wear injection
     # needs a temperature and a vibration channel to act on.
-    main_bearing_temp = ambient + 12.0 + 9.0 * load_fraction + _noise(t, 31.0, 0.35)
-    main_bearing_vib = 1.1 + 0.8 * load_fraction + _noise(t, 37.0, 0.08)
+    main_bearing_temp = ambient + 12.0 + 9.0 * load_fraction + noise(31.0, 0.35)
+    main_bearing_vib = 1.1 + 0.8 * load_fraction + noise(37.0, 0.08)
 
     true = {
         "wind_speed_ms": wind,
@@ -514,6 +544,8 @@ def _build_pre_sensor_sample(
     modifiers: list[Modifier] | None = None,
     tick: int | None = None,
     injections: Sequence[Injection] = (),
+    noise_scale: float = 1.0,
+    wind_offset_ms: float = 0.0,
 ) -> tuple[Sample, ModifierContext, str]:
     """Run nominal + weather + physical stages without sensor-quality modifiers."""
     scenario_id = scenario or default_scenario()
@@ -527,7 +559,14 @@ def _build_pre_sensor_sample(
     wind_delta, ambient_delta = (
         weather_deltas(injections, asset_h) if injections else (0.0, 0.0)
     )
-    true, meta = _nominal_values(t, wind_delta=wind_delta, ambient_delta=ambient_delta)
+    true, meta = _nominal_values(
+        t,
+        wind_delta=wind_delta,
+        ambient_delta=ambient_delta,
+        turbine_seed=turbine_seed,
+        noise_scale=noise_scale,
+        wind_offset_ms=wind_offset_ms,
+    )
     sample = Sample(
         turbine_id=turbine_id or DEFAULT_TURBINE_ID,
         tick=tick_index,
@@ -556,7 +595,14 @@ def _build_pre_sensor_sample(
             def _onset_pitch(onset_h: float) -> float:
                 onset_s = sim_seconds_for_asset_hours(onset_h)
                 w_d, a_d = weather_deltas(injections, onset_h)
-                base_true, _ = _nominal_values(onset_s, wind_delta=w_d, ambient_delta=a_d)
+                base_true, _ = _nominal_values(
+                    onset_s,
+                    wind_delta=w_d,
+                    ambient_delta=a_d,
+                    turbine_seed=turbine_seed,
+                    noise_scale=noise_scale,
+                    wind_offset_ms=wind_offset_ms,
+                )
                 return base_true["pitch_angle_deg"]
 
             sample = apply_physical_injections(
@@ -577,6 +623,8 @@ def build_sample(
     modifiers: list[Modifier] | None = None,
     tick: int | None = None,
     injections: Sequence[Injection] = (),
+    noise_scale: float = 1.0,
+    wind_offset_ms: float = 0.0,
 ) -> Sample:
     """Run one tick through the full pipeline.
 
@@ -584,6 +632,9 @@ def build_sample(
     active Scenario Lab injections. Passing an explicit list (including ``[]``)
     bypasses the scenario defaults, which is what makes the nominal generator
     directly testable.
+
+    ``noise_scale`` and ``wind_offset_ms`` are per-turbine fleet variation; the
+    defaults reproduce the single-turbine recording exactly.
     """
     sample, ctx, scenario_id = _build_pre_sensor_sample(
         t,
@@ -593,6 +644,8 @@ def build_sample(
         modifiers=modifiers,
         tick=tick,
         injections=injections,
+        noise_scale=noise_scale,
+        wind_offset_ms=wind_offset_ms,
     )
 
     if modifiers is None:
@@ -611,6 +664,8 @@ def build_sample(
                 modifiers=None,
                 tick=onset_tick,
                 injections=injections,
+                noise_scale=noise_scale,
+                wind_offset_ms=wind_offset_ms,
             )
             return pre_sample
 
@@ -632,6 +687,8 @@ def sample_at_tick(
     turbine_seed: int = DEFAULT_TURBINE_SEED,
     modifiers: list[Modifier] | None = None,
     injections: Sequence[Injection] = (),
+    noise_scale: float = 1.0,
+    wind_offset_ms: float = 0.0,
 ) -> Sample:
     """Canonical random-access entry point: one sample per asset-hour tick."""
     tick = max(0, int(tick))
@@ -643,6 +700,8 @@ def sample_at_tick(
         modifiers=modifiers,
         tick=tick,
         injections=injections,
+        noise_scale=noise_scale,
+        wind_offset_ms=wind_offset_ms,
     )
 
 
@@ -653,6 +712,8 @@ def sample_at(
     turbine_seed: int = DEFAULT_TURBINE_SEED,
     modifiers: list[Modifier] | None = None,
     injections: Sequence[Injection] = (),
+    noise_scale: float = 1.0,
+    wind_offset_ms: float = 0.0,
 ) -> Sample:
     """Sample the tick nearest to ``sim_seconds``."""
     return sample_at_tick(
@@ -662,6 +723,8 @@ def sample_at(
         turbine_seed=turbine_seed,
         modifiers=modifiers,
         injections=injections,
+        noise_scale=noise_scale,
+        wind_offset_ms=wind_offset_ms,
     )
 
 
@@ -673,6 +736,8 @@ def simulate(
     modifiers: list[Modifier] | None = None,
     turbine_seed: int = DEFAULT_TURBINE_SEED,
     injections: Sequence[Injection] = (),
+    noise_scale: float = 1.0,
+    wind_offset_ms: float = 0.0,
 ) -> Sample:
     return build_sample(
         t,
@@ -681,6 +746,8 @@ def simulate(
         turbine_seed=turbine_seed,
         modifiers=modifiers,
         injections=injections,
+        noise_scale=noise_scale,
+        wind_offset_ms=wind_offset_ms,
     )
 
 

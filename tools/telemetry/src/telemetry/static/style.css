@@ -311,6 +311,60 @@ select {
   main { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* -- Fleet --------------------------------------------------------------- */
+
+.panel.fleet { grid-column: 1 / -1; }
+
+.fleet-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.fleet-controls .lab-field { min-width: 180px; }
+
+.fleet-table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+}
+
+.fleet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fleet-table th {
+  text-align: left;
+  color: var(--faint);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.fleet-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.fleet-table tbody tr { cursor: pointer; }
+.fleet-table tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+.fleet-table tbody tr.selected {
+  background: rgba(255, 200, 77, 0.06);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.fleet-table tbody tr:last-child td { border-bottom: 0; }
+
+.fleet-table .turbine-id { font-weight: 600; }
+.fleet-table .site-name { color: var(--muted); }
+.fleet-table .muted { color: var(--faint); }
+
 /* -- Scenario Lab -------------------------------------------------------- */
 
 .panel.lab { grid-column: 1 / -1; }
@@ -342,7 +396,9 @@ select {
 
 .lab-controls {
   display: grid;
-  grid-template-columns: minmax(220px, 1.6fr) repeat(4, minmax(120px, 1fr)) minmax(160px, 1.2fr) auto;
+  grid-template-columns:
+    minmax(110px, 0.8fr) minmax(220px, 1.6fr) repeat(4, minmax(120px, 1fr))
+    minmax(160px, 1.2fr) auto;
   gap: 10px;
   align-items: end;
   margin-top: 12px;

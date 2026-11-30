@@ -7,6 +7,11 @@ const state = {
   data: null,
   scenarios: [],
   catalog: null,
+  sites: [],
+  fleet: [],
+  turbineId: 'T1',
+  siteId: '',
+  fleetSort: 'risk',
   injections: [],
   injectionFingerprint: null,
   history: new Map(),
@@ -14,6 +19,7 @@ const state = {
   historyTick: -1,
   events: [],
   eventIds: new Set(),
+  eventsStream: null,
   scrubbing: false,
   loading: false,
   asking: false,
@@ -26,6 +32,7 @@ const el = {
   dot: document.getElementById('conn-dot'),
   status: document.getElementById('status'),
   cards: document.getElementById('cards'),
+  detailTitle: document.getElementById('detail-title'),
   plant: document.getElementById('plant'),
   sensorBanner: document.getElementById('sensor-banner'),
   alerts: document.getElementById('alerts'),
@@ -34,6 +41,11 @@ const el = {
   speed: document.getElementById('speed'),
   clock: document.getElementById('clock'),
   scrub: document.getElementById('scrub'),
+  fleetCount: document.getElementById('fleet-count'),
+  fleetRows: document.getElementById('fleet-rows'),
+  fleetSite: document.getElementById('fleet-site'),
+  fleetSort: document.getElementById('fleet-sort'),
+  labTurbine: document.getElementById('lab-turbine'),
   labPresets: document.getElementById('lab-presets'),
   labForm: document.getElementById('lab-form'),
   labType: document.getElementById('lab-type'),
@@ -95,6 +107,20 @@ const signalLabel = (id) => SIGNAL_LABELS[id] || pretty(id);
 function scenarioLabel(id) {
   const match = state.scenarios.find((scenario) => scenario.id === id);
   return match ? match.label : id || '—';
+}
+
+function siteForTurbine(turbineId) {
+  return state.sites.find((site) => (site.turbine_ids || []).includes(turbineId)) || null;
+}
+
+function siteName(siteId) {
+  const site = state.sites.find((item) => item.id === siteId);
+  return site ? site.name : siteId || '—';
+}
+
+function selectedSiteName() {
+  const site = siteForTurbine(state.turbineId);
+  return site ? site.name : '—';
 }
 
 function fmt(value) {
@@ -298,7 +324,10 @@ function addEvent(event) {
 
 async function loadEventLog() {
   try {
-    const response = await fetch('/api/events/log', { cache: 'no-store' });
+    const response = await fetch(
+      `/api/events/log?turbine_id=${encodeURIComponent(state.turbineId)}`,
+      { cache: 'no-store' },
+    );
     if (!response.ok) return;
     const payload = await response.json();
     state.events = [];
@@ -312,7 +341,11 @@ async function loadEventLog() {
 
 function connectEvents() {
   if (typeof EventSource === 'undefined') return;
-  const stream = new EventSource('/api/events');
+  if (state.eventsStream) state.eventsStream.close();
+  const stream = new EventSource(
+    `/api/events?turbine_id=${encodeURIComponent(state.turbineId)}`,
+  );
+  state.eventsStream = stream;
   stream.onmessage = (message) => {
     try {
       addEvent(JSON.parse(message.data));
@@ -360,10 +393,16 @@ function renderHealth(payload) {
     `${critical} critical     ·     ${watch} watch`;
 
   const speed = session.playing ? `${session.speed}×` : 'paused';
-  el.status.textContent = `${scenarioLabel(session.scenario)}  ·  t=${session.t.toFixed(1)} s  ·  ${speed}`;
+  el.status.textContent =
+    `${frame.turbine_id} · ${selectedSiteName()}  ·  ${scenarioLabel(session.scenario)}  ·  ` +
+    `t=${session.t.toFixed(1)} s  ·  ${speed}`;
   el.status.className = 'status';
   el.dot.className = 'dot ok';
   state.error = null;
+  if (el.detailTitle) {
+    el.detailTitle.textContent =
+      `${frame.turbine_id} · ${selectedSiteName()} · click a card to point the twin at it`;
+  }
 
   el.play.textContent = session.playing ? 'Pause' : 'Resume';
   if (document.activeElement !== el.speed) el.speed.value = String(session.speed);
@@ -377,6 +416,162 @@ function renderHealth(payload) {
     card.classList.toggle('focused', card.dataset.id === session.focus);
   }
   renderLabSignals(frame);
+}
+
+// -- fleet ------------------------------------------------------------------
+
+function renderSiteFilter() {
+  if (!el.fleetSite) return;
+  const previous = state.siteId;
+  el.fleetSite.replaceChildren(new Option('All sites', ''));
+  for (const site of state.sites) {
+    el.fleetSite.append(new Option(`${site.name} (${site.turbine_count})`, site.id));
+  }
+  const known = state.sites.some((site) => site.id === previous);
+  el.fleetSite.value = known ? previous : '';
+  state.siteId = el.fleetSite.value;
+}
+
+function populateTurbineSelect() {
+  if (!el.labTurbine) return;
+  const previous = state.turbineId;
+  el.labTurbine.replaceChildren();
+  const sites = state.siteId
+    ? state.sites.filter((site) => site.id === state.siteId)
+    : state.sites;
+
+  for (const site of sites) {
+    const group = document.createElement('optgroup');
+    group.label = site.name;
+    for (const turbineId of site.turbine_ids || []) {
+      group.append(new Option(turbineId, turbineId));
+    }
+    if (group.children.length > 0) el.labTurbine.append(group);
+  }
+
+  const options = [...el.labTurbine.options].map((option) => option.value);
+  if (previous && options.includes(previous)) {
+    el.labTurbine.value = previous;
+  } else if (options.length > 0) {
+    el.labTurbine.value = options[0];
+  }
+  return el.labTurbine.value;
+}
+
+function sortedFleetRows() {
+  const rows = [...state.fleet];
+  if (state.fleetSort === 'id') {
+    rows.sort((a, b) =>
+      String(a.turbine_id).localeCompare(String(b.turbine_id), undefined, { numeric: true }),
+    );
+  } else if (state.fleetSort === 'site') {
+    rows.sort(
+      (a, b) =>
+        String(a.site_name).localeCompare(String(b.site_name)) ||
+        Number(a.health) - Number(b.health) ||
+        String(a.turbine_id).localeCompare(String(b.turbine_id), undefined, { numeric: true }),
+    );
+  } else {
+    rows.sort((a, b) => Number(a.rank) - Number(b.rank));
+  }
+  return rows;
+}
+
+function renderFleet(meta) {
+  if (!el.fleetRows) return;
+  const rows = sortedFleetRows();
+  if (el.fleetCount) {
+    const scenario = meta && meta.scenario ? ` · ${scenarioLabel(meta.scenario)}` : '';
+    el.fleetCount.textContent = `${rows.length} turbines${scenario}`;
+  }
+
+  if (rows.length === 0) {
+    el.fleetRows.innerHTML =
+      '<tr><td colspan="7" class="hint">No turbines for this filter.</td></tr>';
+    return;
+  }
+
+  el.fleetRows.innerHTML = rows
+    .map((row) => {
+      const health = Number(row.health);
+      const worst = row.worst_component;
+      const worstText = worst
+        ? `${worst.label} · ${Math.round(Number(worst.health) * 100)}%`
+        : '—';
+      const events = Number(row.event_count || 0);
+      const selected = row.turbine_id === state.turbineId ? ' selected' : '';
+      return `
+        <tr data-turbine-id="${row.turbine_id}" class="${selected.trim()}"
+            tabindex="0" role="button" aria-label="Select ${row.turbine_id}">
+          <td>${row.rank}</td>
+          <td class="turbine-id">${row.turbine_id}</td>
+          <td class="site-name">${row.site_name}</td>
+          <td><span class="chip ${bandClass(health)}">${Math.round(health * 100)}%</span></td>
+          <td>${worstText}</td>
+          <td>${row.ttf_band || '—'}</td>
+          <td class="${events ? 'warn' : 'muted'}">${events ? `${events} active` : '—'}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
+async function loadFleet() {
+  try {
+    const params = new URLSearchParams();
+    if (state.siteId) params.set('site', state.siteId);
+    const query = params.toString();
+    const response = await fetch(`/api/fleet/risk${query ? `?${query}` : ''}`, {
+      cache: 'no-store',
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    state.fleet = payload.turbines || [];
+    renderFleet(payload);
+  } catch (_) {
+    // Detail polling keeps working when the fleet table is momentarily offline.
+  }
+}
+
+async function loadSites() {
+  try {
+    const response = await fetch('/api/sites', { cache: 'no-store' });
+    if (!response.ok) return;
+    const payload = await response.json();
+    state.sites = payload.sites || [];
+    renderSiteFilter();
+    populateTurbineSelect();
+  } catch (_) {
+    // The legacy /api/state path still works without fleet metadata.
+  }
+}
+
+function setTurbine(turbineId, { reload = true } = {}) {
+  const target = turbineId || state.turbineId;
+  if (!target) return;
+  const changed = target !== state.turbineId;
+  state.turbineId = target;
+  if (el.labTurbine && el.labTurbine.value !== target) el.labTurbine.value = target;
+
+  if (!changed) {
+    renderFleet();
+    return;
+  }
+
+  state.data = null;
+  state.history.clear();
+  state.historyScenario = null;
+  state.historyTick = -1;
+  state.events = [];
+  state.eventIds = new Set();
+  state.injections = [];
+  state.injectionFingerprint = null;
+  renderAlerts();
+  renderActiveInjections();
+  renderFleet();
+  connectEvents();
+  loadEventLog();
+  loadInjections();
+  if (reload) load();
 }
 
 // -- scenario lab -----------------------------------------------------------
@@ -467,7 +662,10 @@ function renderActiveInjections() {
 
 async function loadInjections() {
   try {
-    const response = await fetch('/api/inject', { cache: 'no-store' });
+    const response = await fetch(
+      `/api/inject?turbine_id=${encodeURIComponent(state.turbineId)}`,
+      { cache: 'no-store' },
+    );
     if (!response.ok) return;
     const payload = await response.json();
     const injections = payload.injections || [];
@@ -538,7 +736,10 @@ async function applyPreset(presetId) {
     await fetch('/api/inject/reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reset_t: Boolean(preset.reset_t) }),
+      body: JSON.stringify({
+        turbine_id: state.turbineId,
+        reset_t: Boolean(preset.reset_t),
+      }),
     });
     await fetch('/api/session', {
       method: 'POST',
@@ -554,7 +755,7 @@ async function applyPreset(presetId) {
       await fetch('/api/inject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(inj),
+        body: JSON.stringify({ ...inj, turbine_id: state.turbineId }),
       });
     }
     state.history.clear();
@@ -742,7 +943,10 @@ async function load() {
   if (state.loading) return;
   state.loading = true;
   try {
-    const response = await fetch('/api/state', { cache: 'no-store' });
+    const response = await fetch(
+      `/api/turbines/${encodeURIComponent(state.turbineId)}/state`,
+      { cache: 'no-store' },
+    );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
     state.data = payload;
@@ -819,6 +1023,41 @@ el.cards.addEventListener('keydown', (event) => {
   }
 });
 
+if (el.fleetRows) {
+  const selectFleetRow = (target) => {
+    const row = target.closest('tr[data-turbine-id]');
+    if (row) setTurbine(row.dataset.turbineId);
+  };
+  el.fleetRows.addEventListener('click', (event) => selectFleetRow(event.target));
+  el.fleetRows.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    selectFleetRow(event.target);
+  });
+}
+
+if (el.fleetSite) {
+  el.fleetSite.addEventListener('change', () => {
+    const previous = state.turbineId;
+    state.siteId = el.fleetSite.value;
+    const selected = populateTurbineSelect();
+    if (selected && selected !== previous) setTurbine(selected);
+    else renderFleet();
+    loadFleet();
+  });
+}
+
+if (el.fleetSort) {
+  el.fleetSort.addEventListener('change', () => {
+    state.fleetSort = el.fleetSort.value;
+    renderFleet();
+  });
+}
+
+if (el.labTurbine) {
+  el.labTurbine.addEventListener('change', () => setTurbine(el.labTurbine.value));
+}
+
 el.presets.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-question]');
   if (!button) return;
@@ -863,6 +1102,7 @@ if (el.labForm) {
       params.signal = el.labSignal.value;
     }
     const body = {
+      turbine_id: state.turbineId,
       type,
       severity: Number(el.labSeverity.value),
       onset_asset_h: el.labOnsetNow.checked ? 'now' : Number(el.labOnsetH.value || 0),
@@ -917,7 +1157,7 @@ if (el.labReset) {
       const response = await fetch('/api/inject/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reset_t: false }),
+        body: JSON.stringify({ turbine_id: state.turbineId, reset_t: false }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       state.history.clear();
@@ -985,13 +1225,23 @@ if (askParam) {
   state.pendingAsk = presets[askParam] || { question: askParam, mode: 'summary' };
 }
 
-loadScenarios();
-loadCatalog();
-loadInjections();
-loadEventLog();
-connectEvents();
-load();
+async function boot() {
+  loadScenarios();
+  loadCatalog();
+  await loadSites();
+  const firstTurbine = populateTurbineSelect();
+  if (firstTurbine) state.turbineId = firstTurbine;
+
+  connectEvents();
+  loadEventLog();
+  loadInjections();
+  loadFleet();
+  load();
+}
+
+boot();
 setInterval(() => {
   load();
+  loadFleet();
   loadInjections();
 }, POLL_MS);

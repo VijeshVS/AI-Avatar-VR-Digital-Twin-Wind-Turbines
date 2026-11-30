@@ -34,6 +34,12 @@ Rules:
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/state` | One snapshot: `session`, `frame`, legacy `prognosis`, Phase-2 `predictions` — poll this |
+| `GET` | `/api/sites` | Sites with turbine counts and ids |
+| `GET` | `/api/sites/{id}/turbines` | Turbines for one site |
+| `GET` | `/api/turbines/{id}/state` | Full per-turbine snapshot (same shape as `/api/state`) |
+| `GET` | `/api/turbines/{id}/telemetry` | One frame, optional `?t=&scenario=` |
+| `GET` | `/api/turbines/{id}/prognosis` | Per-component predictor prognoses |
+| `GET` | `/api/fleet/risk` | Worst-first fleet ranking; optional `?site=&t=` |
 | `GET` | `/api/session` | Session only |
 | `POST` | `/api/session` | Control the clock, scenario and focus |
 | `GET` | `/api/telemetry?t=&scenario=&turbine_id=` | One frame; `t` omitted → session clock |
@@ -54,7 +60,64 @@ Rules:
 | `GET` | `/api/events` | Server-Sent Events stream of new predictor alerts |
 | `GET` | `/api/events/log?turbine_id=` | Event history for the latest replay of a turbine |
 
-`turbine_id` defaults to `"T1"`, so every pre-fleet client keeps working.
+`turbine_id` defaults to `"T1"` (the first turbine in `sites.json`), so every
+pre-fleet client keeps working. Legacy endpoints (`/api/telemetry`, `/api/state`,
+`/api/predictions`, `/api/events`) still accept any turbine id; the Phase-4 path
+endpoints are strict and return `404` for ids that are not in the fleet.
+
+## Fleet
+
+The fleet is data, not code: three sites and twenty turbines live in
+`tools/telemetry/src/telemetry/fleet/sites.json`. Each turbine carries its own
+seed, noise level, age, rating and position. Position gives a small deterministic
+wind offset, so two turbines in the same row do not move in lock-step.
+
+```json
+{
+  "sites": [
+    {
+      "id": "site-b",
+      "name": "Harbour Flats",
+      "lat": 54.903,
+      "lon": 10.144,
+      "biome": "offshore",
+      "terrain_seed": 23,
+      "wind_dir": 265.0,
+      "turbines": [
+        { "id": "T3", "position": { "x": 0.0, "y": 0.0 }, "seed": 3,
+          "age": 5.9, "rated_power": 4000.0, "noise_level": 1.2 }
+      ]
+    }
+  ]
+}
+```
+
+The service creates one simulator configuration and one predictor engine per
+turbine. Injections already carry `turbine_id`, so a fault on T3 changes only T3's
+measured stream and prognosis.
+
+Frames are scored lazily and cached per `(scenario, injection fingerprint, tick)`.
+`/api/fleet/risk` reads those cached frames and the deterministic health trend;
+it does not replay every predictor engine on each poll.
+
+```bash
+curl http://127.0.0.1:8000/api/sites
+curl http://127.0.0.1:8000/api/sites/site-b/turbines
+curl http://127.0.0.1:8000/api/turbines/T3/state
+curl 'http://127.0.0.1:8000/api/fleet/risk?site=site-b'
+
+# Fault only T3 and watch it move to rank 1
+curl -X POST http://127.0.0.1:8000/api/inject \
+  -H 'Content-Type: application/json' \
+  -d '{"turbine_id":"T3","type":"gearbox_bearing_wear","severity":1.0,"onset_asset_h":0}'
+curl 'http://127.0.0.1:8000/api/fleet/risk?site=site-b'
+```
+
+A risk row carries `rank`, `turbine_id`, `site_id`, `site_name`, `health`,
+`health_state`, `risk_score`, `worst_component` (id, label, health, state,
+reason), `ttf_band`, `days_to_critical`, `active_events` and `event_count`.
+The console's fleet table is sortable by risk, site or turbine id; its site filter
+also scopes the Lab's turbine selector.
 
 ## Driving it from curl
 
