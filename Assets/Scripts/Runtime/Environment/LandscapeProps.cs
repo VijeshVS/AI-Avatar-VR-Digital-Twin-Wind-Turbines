@@ -78,10 +78,19 @@ namespace Vrar.Environment
         /// from the lens fills the frame and swallows the machine it is there to
         /// give scale to.
         /// </param>
+        /// <param name="clearance">
+        /// Radius around <paramref name="site"/> kept free of props. The PoC frames
+        /// one machine from far away and wants a large apron; a site world drops
+        /// the operator just outside the pad and wants the treeline close enough to
+        /// read, so it passes something much tighter.
+        /// </param>
         public static GameObject Build(Material foliage, Material bark, Material rock,
-            Vector3 site, Vector3 viewpoint)
+            Vector3 site, Vector3 viewpoint, IGroundQuery ground = null,
+            System.Func<Vector3, bool> keepClear = null, float extent = PropExtent,
+            int conifers = ConiferCount, int boulders = BoulderCount, float clearance = 240f)
         {
             var holder = new GameObject("Landscape");
+            ground ??= MvpGround.Instance;
 
             // Both passes report into the same field, so the boulder pass also knows
             // where the conifers went and cannot bury one in a rock.
@@ -89,8 +98,8 @@ namespace Vrar.Environment
 
             if (foliage != null || bark != null)
             {
-                Scatter(holder.transform, foliage, bark, ConiferCount, BuildConifer, WantsTree, 240f,
-                    viewpoint, ConiferFootprint, (int)Seed);
+                Scatter(holder.transform, foliage, bark, conifers, BuildConifer, WantsTree, clearance,
+                    site, viewpoint, ground, keepClear, extent, ConiferFootprint, (int)Seed);
             }
 
             if (rock != null)
@@ -98,8 +107,9 @@ namespace Vrar.Environment
                 // A different seed per pass. Sharing one made every pass draw the
                 // same candidate sequence, so boulders were only ever tested at
                 // positions the conifers had already tried.
-                Scatter(holder.transform, rock, null, BoulderCount, BuildBoulder, WantsBoulder, 190f,
-                    viewpoint, BoulderFootprint, (int)Seed + 1);
+                Scatter(holder.transform, rock, null, boulders, BuildBoulder, WantsBoulder,
+                    clearance * 0.8f, site, viewpoint, ground, keepClear, extent,
+                    BoulderFootprint, (int)Seed + 1);
             }
 
             var footprints = holder.AddComponent<LandscapeFootprints>();
@@ -123,7 +133,9 @@ namespace Vrar.Environment
         /// </summary>
         private static void Scatter(Transform parent, Material primary, Material secondary, int count,
             ShapeBuilder shape, System.Func<float, float, float, bool> wants, float siteClear,
-            Vector3 viewpoint, System.Func<float, float> footprint, int seed)
+            Vector3 site, Vector3 viewpoint, IGroundQuery ground,
+            System.Func<Vector3, bool> keepClear, float extent,
+            System.Func<float, float> footprint, int seed)
         {
             var batches = new Batches();
             var random = new System.Random(seed);
@@ -133,9 +145,9 @@ namespace Vrar.Environment
             {
                 for (int attempt = 0; attempt < AttemptsPerProp; attempt++)
                 {
-                    float x = (float)(random.NextDouble() * 2.0 - 1.0) * PropExtent;
-                    float z = (float)(random.NextDouble() * 2.0 - 1.0) * PropExtent;
-                    float distance = Mathf.Sqrt(x * x + z * z);
+                    float x = site.x + (float)(random.NextDouble() * 2.0 - 1.0) * extent;
+                    float z = site.z + (float)(random.NextDouble() * 2.0 - 1.0) * extent;
+                    float distance = Mathf.Sqrt((x - site.x) * (x - site.x) + (z - site.z) * (z - site.z));
 
                     // Keep the foundation pad and its apron clear.
                     if (distance < siteClear)
@@ -150,9 +162,16 @@ namespace Vrar.Environment
                         continue;
                     }
 
-                    float y = TerrainBuilder.HeightAt(x, z);
-                    float slope = Slope(x, z);
-                    TerrainBuilder.WeightsAt(x, z, out float grass, out float rockWeight, out _);
+                    // The caller owns the things that are not ours: turbine pads,
+                    // service roads, the operator's spawn.
+                    if (keepClear != null && !keepClear(new Vector3(x, 0f, z)))
+                    {
+                        continue;
+                    }
+
+                    float y = ground.HeightAt(x, z);
+                    float slope = ground.SlopeAt(x, z);
+                    ground.WeightsAt(x, z, out float grass, out float rockWeight, out _);
 
                     if (!wants(grass, rockWeight, slope))
                     {
@@ -161,7 +180,7 @@ namespace Vrar.Environment
 
                     // Thin with distance so the near field reads dense and the horizon
                     // sparse, which is how a real treeline falls away.
-                    float density = Mathf.Lerp(1f, 0.30f, Mathf.InverseLerp(300f, PropExtent, distance));
+                    float density = Mathf.Lerp(1f, 0.30f, Mathf.InverseLerp(300f, extent, distance));
                     if (random.NextDouble() > density)
                     {
                         continue;
@@ -248,14 +267,6 @@ namespace Vrar.Environment
         private static bool WantsBoulder(float grass, float rockWeight, float slope)
         {
             return rockWeight > 0.16f || slope > 0.26f;
-        }
-
-        private static float Slope(float x, float z)
-        {
-            const float epsilon = 6f;
-            float dx = TerrainBuilder.HeightAt(x + epsilon, z) - TerrainBuilder.HeightAt(x - epsilon, z);
-            float dz = TerrainBuilder.HeightAt(x, z + epsilon) - TerrainBuilder.HeightAt(x, z - epsilon);
-            return Mathf.Sqrt(dx * dx + dz * dz) / (2f * epsilon);
         }
 
         /// <summary>A conifer: tapered trunk plus three stacked cones.</summary>

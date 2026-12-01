@@ -55,6 +55,13 @@ namespace Vrar.Environment
         private float _grazeAmount;
         private System.Random _random;
 
+        /// <summary>
+        /// The ground this animal walks on. Set by <see cref="Livestock"/> at spawn:
+        /// the PoC landscape and a site landscape are different terrains, and an
+        /// animal regrounding against the wrong one would sink or float.
+        /// </summary>
+        public IGroundQuery Ground { get; set; } = MvpGround.Instance;
+
         /// <summary>Animals currently in the scene, for the crowd solver to resolve.</summary>
         public static IReadOnlyList<Animal> Active => Registry;
 
@@ -78,7 +85,8 @@ namespace Vrar.Environment
         public float Footprint => _footprint;
 
         public static Animal Spawn(Transform parent, Vector3 position, float scale,
-            Color bodyColour, float walkSpeed, int seed, Vector3 home, float homeRadius)
+            Color bodyColour, float walkSpeed, int seed, Vector3 home, float homeRadius,
+            IGroundQuery ground = null)
         {
             var holder = new GameObject("Animal");
             holder.transform.SetParent(parent, false);
@@ -92,6 +100,7 @@ namespace Vrar.Environment
             animal._home = home;
             animal._homeRadius = homeRadius;
             animal._footprint = FootprintRadius * scale;
+            animal.Ground = ground ?? MvpGround.Instance;
             animal.BuildBody(bodyColour);
             animal.ResetWander(seed);
             return animal;
@@ -153,7 +162,7 @@ namespace Vrar.Environment
                 transform.position += transform.forward * speed * deltaTime;
                 transform.position = new Vector3(
                     transform.position.x,
-                    TerrainBuilder.HeightAt(transform.position.x, transform.position.z),
+                    Ground.HeightAt(transform.position.x, transform.position.z),
                     transform.position.z);
                 return;
             }
@@ -172,7 +181,7 @@ namespace Vrar.Environment
                 _home.x + Mathf.Cos(angle) * radius,
                 0f,
                 _home.z + Mathf.Sin(angle) * radius);
-            _target.y = TerrainBuilder.HeightAt(_target.x, _target.z);
+            _target.y = Ground.HeightAt(_target.x, _target.z);
             _state = State.Walk;
         }
 
@@ -230,7 +239,7 @@ namespace Vrar.Environment
         {
             transform.position = new Vector3(
                 transform.position.x,
-                TerrainBuilder.HeightAt(transform.position.x, transform.position.z),
+                Ground.HeightAt(transform.position.x, transform.position.z),
                 transform.position.z);
         }
 

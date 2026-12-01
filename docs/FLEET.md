@@ -48,17 +48,80 @@ The Editor menu **VRAR → Phase 5 → Build Scene Set** does the same from the 
 | `WASD` | walk |
 | `Shift` | run |
 | `Space` | jump |
-| right-drag | look |
-| `C` | first / third person |
-| `V` | drone mode (free-fly, `Q`/`E` down/up) |
+| mouse | look (the pointer is captured while playing) |
+| `Esc` | release the pointer so the HUD can be clicked (in the turbine view: return to the operator) |
+| `C` | first / third person (the operator, not the drone) |
+| `V` | swap the operator for the drone (and back); in flight `Shift` boosts, `Option`/`Alt` climbs, `Ctrl` dives |
+| `P` | near a machine: open its component view |
+| `Tab`, `←` `→`, `1-5` | in the turbine view: cycle or pick a component |
 
 Drone mode is the old free-fly camera, kept on purpose: covering the distance
-between machines is a flight, not a walk, and the camera the operator was using
-follows them into it. Walking is a `CharacterController` and the third-person
+between machines is a flight, not a walk, and the operator's own view follows
+them into it. `V` now swaps the body rather than just the handling: the operator
+is hidden and `Resources/Drone/Spaceship.glb` — the hull supplied for the site —
+takes their place. The same key swaps them back. `WASD` flies, `Shift` boosts the
+horizontal leg, `Option`/`Alt` climbs and `Ctrl` dives (`Q`/`E` still work, for
+hands that learned the old free-fly), and the machine hovers with a finger-width
+of bob so it does not read as a prop stuck to the lens. The hull is scaled from
+its measured bounds, not its file units: the download is eleven metres across.
+
+The chase lens sits behind the hull and looks at a point just above it, so the
+drone rides under the crosshair instead of filling the shot. That point is on
+the aim line, so the view follows the look exactly while the boom is free — and
+when the operator aims up at a nacelle from the ground, the view stops climbing
+rather than burying itself in the grass, and the drone stays in the shot. That
+is the point of watching it rather than wearing it.
+
+Walking is a `CharacterController` and the third-person
 camera is a boom behind the shoulder — first or third person, but not Starter
 Assets or Cinemachine: the pilot stays zero-paid-asset, and the player must
 exist in a headless test with no imported input asset. Input still goes through
 the Input System devices, so overlaying XR bindings does not require a package.
+The boom follows yaw only and the pitch aims the lens: a boom that also followed
+the pitch swung down into the hillside whenever the operator looked up at a
+nacelle, and the terrain cast then held the camera at ankle height and pumped it
+in and out while they ran. Its length is eased, its position never allowed below
+the ground under it, and it pulls in at once when something blocks it.
+
+The body is a rigged humanoid, `Resources/Character/Worker.glb` — the Quaternius
+"Worker" site technician (CC0), a hi-vis vest and hard hat rather than the
+military model the world started with — imported by `Unity glTFast`, scaled to
+the controller height and driven by its `Idle`, `Walk` and `Run` clips through a
+`PlayableGraph` mixer weighted by the speed the walk actually produced. The pack
+ships 24 clips, so clips are matched by exact name first: a substring match on
+"idle" would have chosen `Idle_Gun` and handed the operator a rifle. Third person
+shows the body; first person hides it rather than putting the camera inside the
+head. If the model or the importer is missing, the old capsule is built instead,
+so a bare checkout still runs.
+
+The model ships no jump clip, so the jump is a real pose rather than a walk cycle
+carried through the air: in `LateUpdate`, after the graph has written the bones,
+the knees tuck on the way up, the legs reach down on the way down, the arms come
+out for balance, and the landing is taken in the knees. The bones are found by
+name and both rig conventions are understood (`LeftUpLeg` from Mixamo,
+`UpperLeg.L` from the Blender export), so a body swap does not quietly turn the
+jump back into a standing pose. Locomotion fades out while airborne, and falling
+uses 1.5 g so the arc does not hang.
+
+The pose is applied as an offset from the animated pose, not painted onto the
+bones: before each frame's swings the bones are put back the way the clips left
+them. That sounds over-careful and is not — Unity does not rewrite an animation
+channel whose curve is constant, and the worker's abdomen is a fixed tilt in all
+three clips, so a swing written there stayed for the next frame to add to. The
+torso wound round by a third of a turn during a jump and was still twisted after
+landing. `RestoreAnimationPose` keeps the lean a lean, and a PlayMode test now
+holds the upper body to it.
+
+Walking close to a machine raises a plate: press `P` for the turbine view. It is
+the MVP's own reading of a machine — the component panel on the right, `Tab`
+cycling the parts, the camera flying to whichever one is focused while everything
+else fades to a shell — but it uses the operator's camera and their side of the
+turbine, and `Esc` hands body and pointer back. The component panel is hidden
+while walking, so `Tab` and `Esc` only mean something once a machine is open. The
+site's "Go to" button already stands the operator inside the prompt's 120 m
+radius; the spawn point is further out, so a world never opens with a prompt. The
+view shares its framing maths with the MVP (`ComponentFraming`), which is what
+keeps the two from drifting apart when one is tuned.
 
 ## Data policy
 

@@ -179,8 +179,15 @@ namespace Vrar.Turbine
                 GameObject blade = Primitive(
                     bladeSet.transform, $"Blade_{i + 1}", PrimitiveType.Cube, structure,
                     Vector3.zero, new Vector3(2.6f, RotorRadius, 0.5f));
-                blade.transform.localPosition = new Vector3(0f, RotorRadius / 2f + 1.5f, 0f);
-                blade.transform.localRotation = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
+
+                // Turn first, then move the offset out along the turned axis. Moving
+                // a blade to the same unturned point and rotating it there pivots
+                // every blade about its own centre, so all three overlap at a single
+                // point and the rotor reads as a six-spoke star rather than a Y.
+                Quaternion sweep = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
+                float rootOffset = RotorRadius / 2f + 1.5f;
+                blade.transform.localRotation = sweep;
+                blade.transform.localPosition = sweep * new Vector3(0f, rootOffset, 0f);
                 blades.Add(blade.transform);
             }
 

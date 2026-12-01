@@ -21,6 +21,14 @@ namespace Vrar.EditorTools
         public const string TerrainShaderName = "VRAR/TerrainBlend";
         public const string GrassShaderName = "VRAR/GrassWind";
 
+        /// <summary>
+        /// Where the run-time copy of the landscape materials lives. A site world is
+        /// built at run time, without the AssetDatabase, so it reaches these through
+        /// <see cref="Environment.EnvironmentMaterials"/>; the MVP scene uses the
+        /// same definitions, which is what keeps the two landscapes identical.
+        /// </summary>
+        public const string ResourceDirectory = "Assets/Resources/Environment";
+
         /// <summary>Grass budget. Tufts x 3 blades x 4 triangles is the cost.</summary>
         private const int GrassTufts = 20000;
 
@@ -218,16 +226,12 @@ namespace Vrar.EditorTools
         /// </summary>
         public static void ApplySkybox()
         {
-            var sky = AssetDatabase.LoadAssetAtPath<Texture2D>(SkyPath);
-            Shader shader = Shader.Find("Skybox/Panoramic");
-            if (sky == null || shader == null)
+            Material material = Environment.EnvironmentMaterials.Sky;
+            if (material == null)
             {
                 Debug.LogWarning("[VRAR] skybox assets missing; keeping the default sky.");
                 return;
             }
-
-            var material = new Material(shader) { name = "EnvironmentSky" };
-            material.SetTexture("_MainTex", sky);
 
             RenderSettings.skybox = material;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
@@ -245,9 +249,10 @@ namespace Vrar.EditorTools
         public static void BuildLandscape(Vector3 viewpoint)
         {
             ConfigureImporters();
+            EnsureRuntimeMaterials();
             ApplySkybox();
 
-            Material terrain = BuildTerrainMaterial();
+            Material terrain = Environment.EnvironmentMaterials.Terrain;
             GameObject ground = TerrainBuilder.Build(TerrainShader(), terrain);
             ground.transform.position = Vector3.zero;
 
@@ -255,17 +260,92 @@ namespace Vrar.EditorTools
             // cleared or regenerated as a unit.
             var holder = new GameObject("Landscape");
 
-            Material foliage = BuildPropMaterial("ConiferFoliage", new Color(0.13f, 0.24f, 0.11f), 0.05f);
-            Material bark = BuildPropMaterial("ConiferBark", new Color(0.24f, 0.18f, 0.13f), 0.04f);
-            Material rock = BuildPropMaterial("BoulderRock", new Color(0.42f, 0.41f, 0.39f), 0.08f);
+            Material foliage = Environment.EnvironmentMaterials.ConiferFoliage;
+            Material bark = Environment.EnvironmentMaterials.ConiferBark;
+            Material rock = Environment.EnvironmentMaterials.BoulderRock;
             LandscapeProps.Build(foliage, bark, rock, Vector3.zero, viewpoint);
 
             // Baked across the whole map rather than in a disc around the camera,
             // so the landscape is grassy everywhere the terrain will take it.
-            GrassField.Build(BuildGrassMaterial(), GrassTufts, GrassReach, GrassFalloff,
+            GrassField.Build(Environment.EnvironmentMaterials.Grass, GrassTufts, GrassReach, GrassFalloff,
                 Vector3.zero, viewpoint);
 
             Livestock.Build(Vector3.zero, viewpoint);
+        }
+
+        /// <summary>
+        /// Write the landscape materials to <c>Assets/Resources/Environment</c> so a
+        /// run-time-built site world can load the same textured ground, grass and
+        /// props the MVP scene renders. Safe to call repeatedly: existing assets are
+        /// updated in place, so their GUIDs never change.
+        /// </summary>
+        public static void EnsureRuntimeMaterials()
+        {
+            EnsureFolder("Assets/Resources");
+            EnsureFolder(ResourceDirectory);
+
+            Save(BuildTerrainMaterial(), "TerrainBlend");
+            Save(BuildGrassMaterial(), "GrassWind");
+            Save(BuildPropMaterial("ConiferFoliage", new Color(0.13f, 0.24f, 0.11f), 0.05f), "ConiferFoliage");
+            Save(BuildPropMaterial("ConiferBark", new Color(0.24f, 0.18f, 0.13f), 0.04f), "ConiferBark");
+            Save(BuildPropMaterial("BoulderRock", new Color(0.42f, 0.41f, 0.39f), 0.08f), "BoulderRock");
+            Save(BuildSkyMaterial(), "EnvironmentSky");
+
+            AssetDatabase.SaveAssets();
+            Environment.EnvironmentMaterials.ClearCache();
+        }
+
+        private static Material BuildSkyMaterial()
+        {
+            var sky = AssetDatabase.LoadAssetAtPath<Texture2D>(SkyPath);
+            Shader shader = Shader.Find("Skybox/Panoramic");
+            if (sky == null || shader == null)
+            {
+                return null;
+            }
+
+            var material = new Material(shader) { name = "EnvironmentSky" };
+            material.SetTexture("_MainTex", sky);
+            return material;
+        }
+
+        private static void Save(Material material, string name)
+        {
+            if (material == null)
+            {
+                return;
+            }
+
+            string path = $"{ResourceDirectory}/{name}.mat";
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (existing == null)
+            {
+                material.name = name;
+                AssetDatabase.CreateAsset(material, path);
+                return;
+            }
+
+            EditorUtility.CopySerialized(material, existing);
+            existing.name = name;
+            EditorUtility.SetDirty(existing);
+            Object.DestroyImmediate(material);
+        }
+
+        private static void EnsureFolder(string path)
+        {
+            if (AssetDatabase.IsValidFolder(path))
+            {
+                return;
+            }
+
+            string parent = System.IO.Path.GetDirectoryName(path)?.Replace('\\', '/');
+            string leaf = System.IO.Path.GetFileName(path);
+            if (!string.IsNullOrEmpty(parent) && !AssetDatabase.IsValidFolder(parent))
+            {
+                EnsureFolder(parent);
+            }
+
+            AssetDatabase.CreateFolder(parent, leaf);
         }
     }
 }
