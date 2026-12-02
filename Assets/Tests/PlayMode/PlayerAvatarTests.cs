@@ -208,6 +208,42 @@ namespace Vrar.Tests
         }
 
         [UnityTest]
+        public IEnumerator DroneHullIsPaintedOrange()
+        {
+            PlayerAvatar avatar = Create();
+            yield return null;
+            avatar.SetDroneMode(true);
+            yield return null;
+
+            Transform hull = avatar.transform.Find("Drone");
+            Assert.That(hull, Is.Not.Null, "the drone must exist as its own body");
+
+            bool orange = false;
+            foreach (Renderer renderer in hull.GetComponentsInChildren<Renderer>(true))
+            {
+                Material material = renderer.sharedMaterial;
+                if (material == null)
+                {
+                    continue;
+                }
+
+                // glTFast's URP shader calls the base colour baseColorFactor.
+                Color colour = material.HasProperty("baseColorFactor")
+                    ? material.GetColor("baseColorFactor")
+                    : material.HasProperty("_BaseColor")
+                        ? material.GetColor("_BaseColor")
+                        : material.color;
+
+                if (colour.r > 0.6f && colour.g > 0.2f && colour.b < 0.2f)
+                {
+                    orange = true;
+                }
+            }
+
+            Assert.That(orange, Is.True, "the hull must be painted orange");
+        }
+
+        [UnityTest]
         public IEnumerator SwitchingToFirstPersonPutsTheCameraOnTheHead()
         {
             PlayerAvatar avatar = Create();
