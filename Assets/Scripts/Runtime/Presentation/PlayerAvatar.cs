@@ -26,10 +26,10 @@ namespace Vrar.Presentation
     public sealed class PlayerAvatar : MonoBehaviour
     {
         [Header("Walking")]
-        [SerializeField, Min(0.1f)] private float _walkSpeed = 3.4f;
-        [SerializeField, Min(0.1f)] private float _runMultiplier = 2.6f;
-        [SerializeField, Min(0.1f)] private float _jumpHeight = 1.1f;
-        [SerializeField, Min(1f)] private float _height = 1.8f;
+        [SerializeField, Min(0.1f)] private float _walkSpeed = 5f;
+        [SerializeField, Min(0.1f)] private float _runMultiplier = 2.2f;
+        [SerializeField, Min(0.1f)] private float _jumpHeight = 1.9f;
+        [SerializeField, Min(1f)] private float _height = 3.4f;
 
         /// <summary>
         /// Gravity while falling, over normal gravity. Terminal velocity is not
@@ -49,14 +49,14 @@ namespace Vrar.Presentation
         [SerializeField, Min(0.1f)] private float _acceleration = 16f;
 
         [Header("Third-person camera")]
-        [SerializeField, Min(0.5f)] private float _distance = 5.5f;
-        [SerializeField, Min(0f)] private float _boomHeight = 1.7f;
+        [SerializeField, Min(0.5f)] private float _distance = 5.8f;
+        [SerializeField, Min(0f)] private float _boomHeight = 2f;
 
         /// <summary>
         /// Sideways offset of the camera, over the shoulder. Without it the body
         /// stands exactly between the camera and whatever it is looking at.
         /// </summary>
-        [SerializeField, Range(-1.5f, 1.5f)] private float _shoulderOffset = 0.6f;
+        [SerializeField, Range(-1.5f, 1.5f)] private float _shoulderOffset = 0.9f;
 
         /// <summary>
         /// How far the boom sits above the shoulder pivot. The view pitch turns
@@ -64,16 +64,16 @@ namespace Vrar.Presentation
         /// aim the boom into the hillside, which pulled the camera down to the
         /// operator's ankles and made the view pump in and out as they ran.
         /// </summary>
-        [SerializeField, Min(0f)] private float _boomLift = 0.35f;
+        [SerializeField, Min(0f)] private float _boomLift = 0.55f;
 
         /// <summary>Never let the boom come closer to the ground than this.</summary>
-        [SerializeField, Min(0.1f)] private float _groundClearance = 0.5f;
+        [SerializeField, Min(0.1f)] private float _groundClearance = 0.7f;
 
         /// <summary>Shortest a blocked boom may get before it sits on the head.</summary>
-        [SerializeField, Min(0.1f)] private float _minBoom = 0.9f;
+        [SerializeField, Min(0.1f)] private float _minBoom = 1.5f;
 
         [Header("Drone mode")]
-        [SerializeField, Min(0.1f)] private float _droneSpeed = 16f;
+        [SerializeField, Min(0.1f)] private float _droneSpeed = 24f;
 
         /// <summary>
         /// Resources path of the flying body. V swaps the operator for it; if the
@@ -85,21 +85,21 @@ namespace Vrar.Presentation
         [SerializeField] private float _droneYaw;
 
         /// <summary>How wide the machine is made, in metres, whatever the file's units.</summary>
-        [SerializeField, Min(0.2f)] private float _droneSpan = 1.9f;
+        [SerializeField, Min(0.2f)] private float _droneSpan = 2.8f;
 
         /// <summary>
         /// Height of the hull's centre above the point the controller flies. A
         /// drone hovers: at ankle height the grass swallowed the hull as it moved.
         /// </summary>
-        [SerializeField, Min(0f)] private float _droneHover = 1f;
+        [SerializeField, Min(0f)] private float _droneHover = 1.5f;
 
         /// <summary>Shift is a boost, not a ladder: the forward speed multiplier.</summary>
         [SerializeField, Min(1f)] private float _droneBoost = 2.5f;
 
         /// <summary>Lowest the hull may fly over the terrain it is crossing.</summary>
-        [SerializeField, Min(0f)] private float _droneClearance = 0.5f;
+        [SerializeField, Min(0f)] private float _droneClearance = 0.8f;
 
-        [SerializeField, Min(0.5f)] private float _droneDistance = 4.2f;
+        [SerializeField, Min(0.5f)] private float _droneDistance = 6.4f;
 
         /// <summary>
         /// How far the chase lens rides above the aim line. The boom follows the
@@ -107,7 +107,7 @@ namespace Vrar.Presentation
         /// a fixed upward offset would sink the drone out of frame the moment they
         /// pitched the nose up at a nacelle.
         /// </summary>
-        [SerializeField, Min(0f)] private float _droneRise = 0.9f;
+        [SerializeField, Min(0f)] private float _droneRise = 1.3f;
 
         [Header("Body")]
         [Tooltip("Resources path of the rigged character. The clip folder is its " +
@@ -151,10 +151,18 @@ namespace Vrar.Presentation
         private Transform _leftForeArm;
         private Transform _rightForeArm;
 
-        // The same bones, with the rotations the animation left on them, so the
-        // jump pose can be undone before it is applied again. See
-        // RestoreAnimationPose.
-        private PoseBone[] _posedBones = Array.Empty<PoseBone>();
+        // The bones the jump pose swings, and the pose the clips put on them.
+        //
+        // Unity does not rewrite an animation channel whose curve is constant,
+        // and the worker's <c>Abdomen</c> is a two-key tilt in Idle, Walk and Run
+        // alike. A rotation written over it therefore survived the next frame's
+        // animation pass, and the frame after that added another: the torso wound
+        // itself round during a jump and stayed folded after landing. Keeping the
+        // base here lets the swing be re-applied from the same pose every frame
+        // instead of from last frame's swing.
+        private Transform[] _swingBones = Array.Empty<Transform>();
+        private Quaternion[] _swingBase = Array.Empty<Quaternion>();
+
         private bool _grounded = true;
         private bool _wasAirborne;
         private float _airBlend;
@@ -183,6 +191,18 @@ namespace Vrar.Presentation
         public bool IsDrone => _drone;
         public bool IsFirstPerson => _firstPerson;
         public bool CursorCaptured => _cursorCaptured;
+
+        /// <summary>True while the feet are on the ground, not while flying.</summary>
+        public bool IsGrounded => _controller != null && (_grounded || _controller.isGrounded);
+
+        /// <summary>Horizontal speed the walk is asking for, in metres per second.</summary>
+        public float PlanarSpeed => new Vector2(_horizontal.x, _horizontal.z).magnitude;
+
+        /// <summary>
+        /// Current vertical speed. Positive means rising, which is what tells a
+        /// jump apart from walking off a ledge.
+        /// </summary>
+        public float VerticalVelocity => _verticalVelocity;
 
         /// <summary>True while the operator's own input drives body and camera.</summary>
         public bool ControlEnabled => _controlEnabled;
@@ -220,10 +240,13 @@ namespace Vrar.Presentation
             }
 
             _controller.height = _height;
-            _controller.radius = 0.34f;
+            // The capsule is scaled with the body: a 2.6 m operator on a 1.8 m
+            // capsule clips their shoulders into doorways and steps over ledges
+            // that should stop them.
+            _controller.radius = _height * 0.19f;
             _controller.center = new Vector3(0f, _height / 2f, 0f);
             _controller.slopeLimit = 50f;
-            _controller.stepOffset = 0.45f;
+            _controller.stepOffset = _height * 0.25f;
 
             if (!BuildCharacter())
             {
@@ -403,7 +426,7 @@ namespace Vrar.Presentation
                 }
             }
 
-            Transform[] posed =
+            _swingBones = new[]
             {
                 _spine,
                 _leftUpLeg,
@@ -415,16 +438,31 @@ namespace Vrar.Presentation
                 _leftForeArm,
                 _rightForeArm,
             };
+            _swingBase = new Quaternion[_swingBones.Length];
+            CaptureSwingBase();
+        }
 
-            _posedBones = new PoseBone[posed.Length];
-            for (int i = 0; i < posed.Length; i++)
+        /// <summary>
+        /// Record the pose the clips leave on the swung bones. Evaluating once
+        /// first gives a channel the clips do write a chance to land before it is
+        /// read; a channel they never write stays at the rest pose, which is still
+        /// a stable base to swing from.
+        /// </summary>
+        private void CaptureSwingBase()
+        {
+            if (!_graph.IsValid() || _swingBones.Length == 0)
             {
-                _posedBones[i] = new PoseBone
+                return;
+            }
+
+            _graph.Evaluate(0f);
+
+            for (int i = 0; i < _swingBones.Length; i++)
+            {
+                if (_swingBones[i] != null)
                 {
-                    Bone = posed[i],
-                    Animated = posed[i] != null ? posed[i].localRotation : Quaternion.identity,
-                    Posed = posed[i] != null ? posed[i].localRotation : Quaternion.identity,
-                };
+                    _swingBase[i] = _swingBones[i].localRotation;
+                }
             }
         }
 
@@ -472,7 +510,7 @@ namespace Vrar.Presentation
             run.wrapMode = WrapMode.Loop;
 
             _graph = PlayableGraph.Create("PlayerAnimation");
-            _graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
+            _graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
 
             _idlePlayable = AnimationClipPlayable.Create(_graph, idle);
             _walkPlayable = AnimationClipPlayable.Create(_graph, walk);
@@ -489,6 +527,11 @@ namespace Vrar.Presentation
 
             _graph.Play();
             _animated = true;
+
+            // A rebuild (OnEnable after OnDisable) starts from whatever pose the
+            // bones were left in, so re-read the base rather than keeping the one
+            // captured against the graph that was just torn down.
+            CaptureSwingBase();
         }
 
         /// <summary>
@@ -808,11 +851,29 @@ namespace Vrar.Presentation
                 return;
             }
 
-            // Undo last frame's pose before applying this frame's. A bone the clips
-            // do not move keeps whatever was written to it — see
-            // RestoreAnimationPose — so without this the swings add up instead of
-            // replacing each other.
-            RestoreAnimationPose();
+            // Put the swung bones back to the pose the clips left on them, then run
+            // the graph. Channels the clips own are overwritten with this frame's
+            // animation; a channel whose curve is constant is not, and keeps the
+            // base restored here. Either way the swing below starts from a fresh
+            // base rather than from last frame's swing, which is what stopped the
+            // torso winding itself over after a landing.
+            for (int i = 0; i < _swingBones.Length; i++)
+            {
+                if (_swingBones[i] != null)
+                {
+                    _swingBones[i].localRotation = _swingBase[i];
+                }
+            }
+
+            _graph.Evaluate(Time.deltaTime);
+
+            for (int i = 0; i < _swingBones.Length; i++)
+            {
+                if (_swingBones[i] != null)
+                {
+                    _swingBase[i] = _swingBones[i].localRotation;
+                }
+            }
 
             if (_airBlend < 0.001f && _landing < 0.001f)
             {
@@ -847,79 +908,6 @@ namespace Vrar.Presentation
             Swing(_leftLeg, 56f * _landing);
             Swing(_rightLeg, 56f * _landing);
             Swing(_spine, 16f * _landing);
-
-            CapturePose();
-        }
-
-        /// <summary>
-        /// One bone the airborne pose drives, plus the two rotations that keep the
-        /// pose repeatable: the one the animation left on it and the one this class
-        /// wrote over it.
-        /// </summary>
-        private struct PoseBone
-        {
-            public Transform Bone;
-            public Quaternion Animated;
-            public Quaternion Posed;
-            public bool Written;
-        }
-
-        /// <summary>
-        /// Put every posed bone back the way the animation left it, and remember
-        /// that value for next frame.
-        ///
-        /// This is not paranoia. Unity does not rewrite an animation channel whose
-        /// curve is constant, and the worker's <c>Abdomen</c> is a fixed tilt in
-        /// Idle, Walk and Run alike. The swing written here therefore survived the
-        /// next frame's animation pass, and the frame after that added another:
-        /// the torso wound itself round by a third of a turn during a jump and
-        /// stayed twisted after the operator landed. Bones the clips do move (the
-        /// legs, the arms) are rewritten every frame, so their value no longer
-        /// matches what was posed and the animation wins — which is what we want.
-        /// </summary>
-        private void RestoreAnimationPose()
-        {
-            for (int i = 0; i < _posedBones.Length; i++)
-            {
-                Transform bone = _posedBones[i].Bone;
-                if (bone == null)
-                {
-                    continue;
-                }
-
-                if (_posedBones[i].Written && SameRotation(bone.localRotation, _posedBones[i].Posed))
-                {
-                    bone.localRotation = _posedBones[i].Animated;
-                }
-
-                _posedBones[i].Animated = bone.localRotation;
-                _posedBones[i].Written = false;
-            }
-        }
-
-        /// <summary>Remember what this frame's pose left on each bone.</summary>
-        private void CapturePose()
-        {
-            for (int i = 0; i < _posedBones.Length; i++)
-            {
-                Transform bone = _posedBones[i].Bone;
-                if (bone != null)
-                {
-                    _posedBones[i].Posed = bone.localRotation;
-                    _posedBones[i].Written = true;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Is the bone still holding what this class wrote? Exact equality is too
-        /// strict for a quaternion that has been through the transform's TRS
-        /// decomposition; this tolerance is about a twentieth of a degree, so a
-        /// slowly animated channel cannot be mistaken for our own value.
-        /// </summary>
-        private static bool SameRotation(Quaternion a, Quaternion b)
-        {
-            return Mathf.Abs(Quaternion.Dot(a, b)) > 0.9999999f;
         }
 
         /// <summary>
@@ -941,6 +929,20 @@ namespace Vrar.Presentation
             if (bone != null && Mathf.Abs(degrees) > 0.01f)
             {
                 bone.rotation = Quaternion.AngleAxis(degrees, transform.forward) * bone.rotation;
+            }
+        }
+
+        /// <summary>
+        /// The graph is destroyed in OnDisable, and Awake only ever runs once. A
+        /// body that is switched off and on again — a scene reload that reuses the
+        /// operator, a disabled rig brought back — would otherwise come back
+        /// frozen in whatever pose it held when it went away, so rebuild it.
+        /// </summary>
+        private void OnEnable()
+        {
+            if (!_animated && _animator != null)
+            {
+                BuildAnimation();
             }
         }
 

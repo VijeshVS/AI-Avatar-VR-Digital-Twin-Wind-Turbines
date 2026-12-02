@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine.TestTools;
 using UnityEngine;
@@ -351,6 +352,53 @@ namespace Vrar.Tests
                 "the spine must lean, not wind round while the operator is airborne");
             Assert.That(Quaternion.Angle(standing, spine.localRotation), Is.LessThan(5f),
                 "the torso must be straight again once the operator has landed");
+        }
+
+        [UnityTest]
+        public IEnumerator RepeatedRunningJumpsDoNotWearTheTorsoOver()
+        {
+            BuildGround();
+            PlayerAvatar avatar = Create();
+            yield return null;
+            yield return null;
+
+            Transform spine = FindBone(avatar, "Abdomen", "Spine");
+            Assert.That(spine, Is.Not.Null, "the model must have a spine to fold");
+            Quaternion standing = spine.localRotation;
+
+            // The one-jump test above passed while the real bug was still there:
+            // the drift only showed once the clip blend was moving. A player who
+            // hops along while sprinting jumped every seventy frames, and each
+            // landing left a little more fold behind until the torso was bent
+            // double. Hold a run and jump repeatedly.
+            FieldInfo horizontal = typeof(PlayerAvatar).GetField("_horizontal",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(horizontal, Is.Not.Null);
+
+            float worst = 0f;
+            for (int i = 0; i < 300; i++)
+            {
+                horizontal.SetValue(avatar, avatar.transform.forward * 11f);
+
+                if (i % 70 == 5)
+                {
+                    avatar.Jump();
+                }
+
+                yield return null;
+                worst = Mathf.Max(worst, Quaternion.Angle(standing, spine.localRotation));
+            }
+
+            // Let the last landing ease out before reading the resting pose.
+            for (int i = 0; i < 60; i++)
+            {
+                yield return null;
+            }
+
+            Assert.That(worst, Is.LessThan(40f),
+                "a single jump may lean the spine, but repeated jumps must not stack it up");
+            Assert.That(Quaternion.Angle(standing, spine.localRotation), Is.LessThan(8f),
+                "after the last landing the torso must return to its standing pose, not stay folded");
         }
 
         [UnityTest]
