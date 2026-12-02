@@ -148,7 +148,7 @@ def test_snapshot_is_json_ready(session: SessionState, clock: FakeClock) -> None
     payload = session.snapshot()
 
     assert payload == {
-        "scenario": "gearbox_degradation",
+        "scenario": "nominal",
         "t": 12.35,
         "playing": True,
         "speed": 2.0,

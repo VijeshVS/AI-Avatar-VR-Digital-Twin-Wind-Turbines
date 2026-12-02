@@ -14,24 +14,38 @@ Open <http://127.0.0.1:8000/>. The API docs stay at `/docs`.
 
 ## What is on the page
 
-**Left — components.** One card per component with health bar, state chip,
-dominant factor, remaining-life band and a 60-sample sparkline. Clicking a card
+The console is one screen with three working columns and a shared clock bar.
+
+**Header — clock.** Play/pause, the current scenario time, a scrub slider and a
+segmented speed control (0.5–10×). All of them are `POST /api/session`; the page
+itself holds no clock state, so a refresh never loses the moment. The programme
+dropdown and **Restart t=0** sit directly below the brand. A fresh service opens
+on **Nominal operation** with every turbine at 100%; pick a programme to start a
+fault ramp.
+
+**Left — fleet risk.** Every turbine ranked worst-first, with its health state,
+health percentage, worst component, estimated time to critical and event count.
+The **Site** and **Sort** filters narrow and order the list. Clicking a row points
+the whole centre column and the copilot at that machine.
+
+**Centre — the selected machine.** The turbine id, site and state, the fleet
+health and estimated TTF, an amber banner when the sensor guard has excluded a
+channel, and one card per component. Each card carries the dominant factor, a
+health bar, the remaining-life band and a 60-sample sparkline. Clicking a card
 sets `focus` on the session; the twin flies its camera to the part once (see
 [Driving the Unity twin](#driving-the-unity-twin)).
 
-**Right — fault programme.** One button per scenario. Clicking it sends
-`POST /api/session { scenario, reset_t: true }`, which restarts the ramp at `t=0`
-and both views see the fault develop from the beginning.
+**Right — three tabs.**
 
-**Right — clock.** Play/pause, speed (0.5–10×) and a scrub slider. All three are
-`POST /api/session`; the page itself holds no clock state, so a refresh never
-loses the moment.
-
-**Below — AI copilot.** Three presets and a free-text box. Answers carry a source
-badge (`LLM` or `rules`) and the frame they were grounded on. Switching the mode
-to **repair plan** asks for `mode: "procedure"`, which renders the diagnosis
-chips, the tool list and the authored steps — safety steps first, with their tool
-and rationale. The disclaimer ships with every plan.
+- **Copilot.** Presets and a free-text box. Answers carry a grounded strip
+  (`Grounded · /api/state`, the mode, the scenario and time), the worst-component
+  chips and the source (`LLM` or `rules`). Switching to **Repair Plan** asks for
+  `mode: "procedure"`, which renders the diagnosis chips, the required tools and
+  the authored steps — safety steps first, with their tool and rationale. The
+  disclaimer ships with every plan.
+- **Scenario Lab.** The deterministic injection form, demo presets, active
+  injections and the live signal readout, unchanged in behaviour.
+- **Alerts.** The predictor's live event stream for the selected turbine.
 
 ![Operator console](images/web-console.png)
 
@@ -86,7 +100,7 @@ is active.
 ```
 src/telemetry/static/
   index.html    layout and panels
-  style.css     dark console theme
+  style.css     light operator-console theme
   app.js        polling, rendering, commands
 ```
 

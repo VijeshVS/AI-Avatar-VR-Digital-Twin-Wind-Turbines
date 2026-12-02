@@ -144,7 +144,9 @@ SCENARIOS: dict[str, ScenarioSpec] = {
 
 
 def default_scenario() -> str:
-    return "gearbox_degradation"
+    # A fresh service starts with every turbine at nominal operation. Faults are
+    # opt-in: either pick a programme in the console or inject a specific event.
+    return "nominal"
 
 
 # -- timebase ---------------------------------------------------------------

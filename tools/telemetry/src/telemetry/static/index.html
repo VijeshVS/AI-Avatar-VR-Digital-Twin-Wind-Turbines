@@ -3,221 +3,309 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Wind Turbine Twin — Operator Console</title>
+  <meta name="color-scheme" content="light">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23b42318'/%3E%3Cg stroke='white' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M12 11V4'/%3E%3Cpath d='M10.5 13 5 16'/%3E%3Cpath d='M13.5 13 19 16'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='1.6' fill='white'/%3E%3C/svg%3E">
+  <title>WIND TURBINE DIGITAL TWIN — Operator Console</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <span class="dot" id="conn-dot"></span>
-      <h1>WIND TURBINE DIGITAL TWIN</h1>
-      <span class="tag">OPERATOR CONSOLE</span>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+               stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"></circle>
+            <path d="M12 10.1V3.2"></path>
+            <path d="M10.4 13.2 4.6 16.6"></path>
+            <path d="M13.6 13.2 19.4 16.6"></path>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <div class="brand-line">
+            <h1>Wind Turbine Digital Twin</h1>
+            <span class="live-pill"><span class="dot" id="conn-dot"></span>SSE LIVE</span>
+          </div>
+          <div class="brand-sub">Operator Console · Unity Twin Synced · 1s Poll</div>
+        </div>
+      </div>
+
+      <div class="clockbar">
+        <button id="play" class="icon-btn" type="button" data-playing="true" aria-label="Pause">
+          <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="4" y="3" width="2.6" height="10" rx="1"></rect>
+            <rect x="9.4" y="3" width="2.6" height="10" rx="1"></rect>
+          </svg>
+          <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M5 3.4v9.2l8-4.6z"></path>
+          </svg>
+        </button>
+        <div class="clock-readout">
+          <span class="clock-eq">T =</span>
+          <span id="clock" class="clock-value">0.0 s</span>
+          <span class="clock-max">/ <span id="clock-max">240</span> s</span>
+        </div>
+        <input id="scrub" class="scrub" type="range" min="0" max="240" step="1" value="0"
+               aria-label="Scenario time">
+        <div class="speed-wrap">
+          <span class="speed-label">Speed</span>
+          <div id="speed" class="segmented" data-value="1" role="group" aria-label="Playback speed">
+            <button type="button" data-speed="0.5">0.5×</button>
+            <button type="button" data-speed="1" class="active">1×</button>
+            <button type="button" data-speed="2">2×</button>
+            <button type="button" data-speed="5">5×</button>
+            <button type="button" data-speed="10">10×</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="programme-bar">
+      <label class="programme-label" for="scenarios">Programme</label>
+      <select id="scenarios" class="programme-select" aria-label="Fault programme"></select>
+      <button id="restart" class="restart-btn" type="button">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6.2A5 5 0 1 1 3.2 10"></path>
+          <path d="M3 2.6v3.8h3.8"></path>
+        </svg>
+        Restart t=0
+      </button>
+      <div class="status" id="status">connecting…</div>
     </div>
-    <div class="status" id="status">connecting…</div>
-  </header>
 
-  <main>
-    <section class="panel fleet" id="fleet">
-      <div class="panel-head">
-        <div class="lab-title-row">
-          <h2>FLEET</h2>
-          <span class="chip tool" id="fleet-count">loading…</span>
+    <main class="workspace">
+      <aside class="fleet-pane" aria-label="Fleet risk">
+        <div class="pane-head">
+          <h2>Fleet Risk</h2>
+          <span class="pane-count" id="fleet-count">loading…</span>
         </div>
-        <span class="hint">ranked worst-first · click a row to inspect that turbine</span>
-      </div>
 
-      <div class="fleet-controls">
-        <label class="lab-field">
-          <span>Site filter</span>
-          <select id="fleet-site" aria-label="Site filter"></select>
-        </label>
-        <label class="lab-field">
-          <span>Sort</span>
-          <select id="fleet-sort" aria-label="Fleet sort">
-            <option value="risk">risk (worst first)</option>
-            <option value="site">site, then risk</option>
-            <option value="id">turbine id</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="fleet-table-wrap">
-        <table class="fleet-table">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Turbine</th>
-              <th>Site</th>
-              <th>Health</th>
-              <th>Worst component</th>
-              <th>TTF</th>
-              <th>Events</th>
-            </tr>
-          </thead>
-          <tbody id="fleet-rows">
-            <tr><td colspan="7" class="hint">Loading fleet…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2>COMPONENTS</h2>
-        <span class="hint" id="detail-title">selected turbine · click a card to point the twin at it</span>
-      </div>
-      <div id="cards" class="cards"></div>
-      <div id="sensor-banner" class="banner" hidden></div>
-      <p class="plant" id="plant"></p>
-    </section>
-
-    <aside class="panel side">
-      <h2>FAULT PROGRAMME</h2>
-      <div id="scenarios" class="scenarios"></div>
-
-      <h2>CLOCK</h2>
-      <div class="row">
-        <button id="play" class="btn">Pause</button>
-        <label class="speed">
-          <span>speed</span>
-          <select id="speed">
-            <option value="0.5">0.5×</option>
-            <option value="1" selected>1×</option>
-            <option value="2">2×</option>
-            <option value="5">5×</option>
-            <option value="10">10×</option>
-          </select>
-        </label>
-      </div>
-      <div class="clock" id="clock">t = 0.0 s</div>
-      <input id="scrub" type="range" min="0" max="240" step="1" value="0" aria-label="Scenario time">
-      <div class="scrub-labels"><span>0 s</span><span>240 s</span></div>
-
-      <h2>ALERTS</h2>
-      <div id="alerts" class="alerts">
-        <span class="hint">No events yet — the predictor is listening.</span>
-      </div>
-    </aside>
-
-    <section class="panel lab" id="scenario-lab">
-      <div class="panel-head">
-        <div class="lab-title-row">
-          <h2>SCENARIO LAB</h2>
-          <span class="chip warn">Injected (hidden from predictor)</span>
+        <div class="fleet-filters">
+          <label class="field">
+            <span>Site</span>
+            <select id="fleet-site" aria-label="Site filter"></select>
+          </label>
+          <label class="field">
+            <span>Sort</span>
+            <select id="fleet-sort" aria-label="Fleet sort">
+              <option value="risk">Worst Health</option>
+              <option value="site">Site, then risk</option>
+              <option value="id">Turbine id</option>
+            </select>
+          </label>
         </div>
-        <span class="hint">deterministic, seek-safe injections — predictor sees measured signals only</span>
-      </div>
 
-      <div class="lab-presets-wrap">
-        <span class="lab-label">Demo presets</span>
-        <div id="lab-presets" class="presets"></div>
-      </div>
+        <div class="fleet-list" id="fleet-rows">
+          <div class="hint pad">Loading fleet…</div>
+        </div>
+      </aside>
 
-      <form id="lab-form" class="lab-controls">
-        <label class="lab-field">
-          <span>Turbine</span>
-          <select id="lab-turbine" aria-label="Target turbine"></select>
-        </label>
-
-        <label class="lab-field">
-          <span>Fault / Event / Modifier</span>
-          <select id="lab-type" aria-label="Injection type"></select>
-        </label>
-
-        <label class="lab-field">
-          <span>Severity <strong id="lab-severity-val">0.70</strong></span>
-          <input id="lab-severity" type="range" min="0" max="1" step="0.05" value="0.7" aria-label="Severity">
-        </label>
-
-        <div class="lab-field">
-          <span>Onset (asset h)</span>
-          <div class="lab-onset-row">
-            <label class="lab-check">
-              <input id="lab-onset-now" type="checkbox" checked>
-              <span>Now</span>
-            </label>
-            <input id="lab-onset-h" type="number" min="0" step="1" value="0" disabled aria-label="Onset asset hours">
+      <section class="detail-pane" aria-label="Turbine detail">
+        <div class="detail-head">
+          <div class="detail-title">
+            <div class="detail-id-row">
+              <h2 id="detail-id">—</h2>
+              <span id="detail-site" class="detail-site">—</span>
+              <span id="detail-state" class="chip tool">—</span>
+            </div>
+            <div class="detail-hint" id="detail-hint">click a card to point the twin at it</div>
+          </div>
+          <div class="detail-metrics">
+            <div class="metric">
+              <span class="metric-label">Fleet Health</span>
+              <strong id="fleet-health" class="metric-value">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Est. TTF</span>
+              <strong id="fleet-ttf" class="metric-value">—</strong>
+            </div>
           </div>
         </div>
 
-        <label class="lab-field">
-          <span>Progression</span>
-          <select id="lab-progression" aria-label="Progression kind">
-            <option value="ramp">ramp</option>
-            <option value="step">step</option>
-            <option value="intermittent">intermittent</option>
-            <option value="stepwise">stepwise</option>
-          </select>
-        </label>
-
-        <label class="lab-field">
-          <span>Duration (h)</span>
-          <input id="lab-duration" type="number" min="0" step="1" value="240" aria-label="Duration hours">
-        </label>
-
-        <label class="lab-field" id="lab-signal-wrap" hidden>
-          <span>Target sensor</span>
-          <select id="lab-signal" aria-label="Target sensor signal"></select>
-        </label>
-
-        <div class="lab-submit-wrap">
-          <button id="lab-inject" type="submit" class="btn accent">Inject</button>
+        <div id="sensor-banner" class="banner" hidden>
+          <span class="banner-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 3.2 18 17H2z"></path>
+              <path d="M10 8v4"></path>
+              <circle cx="10" cy="14.4" r=".7" fill="currentColor" stroke="none"></circle>
+            </svg>
+          </span>
+          <div class="banner-body">
+            <strong>Suspected Sensor Fault Excluded from Health Fusion</strong>
+            <span id="sensor-banner-text"></span>
+          </div>
+          <span class="chip warn banner-tag">EXCLUDED</span>
         </div>
-      </form>
 
-      <div class="lab-footer">
-        <div class="lab-active-head">
-          <span class="lab-label">Active injections</span>
-          <div class="lab-actions">
-            <button id="lab-reset" type="button" class="btn">Reset</button>
-            <button id="lab-save" type="button" class="btn">Save JSON</button>
-            <button id="lab-load-btn" type="button" class="btn">Load JSON</button>
-            <input id="lab-load-file" type="file" accept="application/json,.json" hidden>
+        <div id="cards" class="cards"></div>
+        <p class="plant" id="plant"></p>
+      </section>
+
+      <aside class="side-pane" aria-label="Copilot, scenario lab and alerts">
+        <div class="tabs" id="tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="copilot" role="tab">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 3.5h11v7h-6l-3 2.4V10.5h-2z"></path>
+            </svg>
+            Copilot
+          </button>
+          <button type="button" class="tab" data-tab="lab" role="tab">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 2.5h4"></path>
+              <path d="M6.8 2.5v4L3.6 12a1.2 1.2 0 0 0 1 1.9h6.8a1.2 1.2 0 0 0 1-1.9L9.2 6.5v-4"></path>
+            </svg>
+            Scenario Lab
+          </button>
+          <button type="button" class="tab" data-tab="alerts" role="tab">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2.4a3.4 3.4 0 0 0-3.4 3.4c0 3.4-1.4 4.2-1.4 4.2h9.6s-1.4-.8-1.4-4.2A3.4 3.4 0 0 0 8 2.4z"></path>
+              <path d="M6.6 12.4a1.5 1.5 0 0 0 2.8 0"></path>
+            </svg>
+            Alerts <span id="alert-count" class="tab-count"></span>
+          </button>
+        </div>
+
+        <div class="tab-panel" data-tab-panel="copilot">
+          <div class="copilot-toolbar">
+            <h3>AI Diagnostic Copilot</h3>
+            <div id="ai-mode" class="segmented small" data-value="summary" role="group"
+                 aria-label="Answer type">
+              <button type="button" data-mode="summary" class="active">Answer</button>
+              <button type="button" data-mode="procedure">Repair Plan</button>
+            </div>
+          </div>
+
+          <div class="presets" id="ai-presets">
+            <button data-question="What is wrong with the turbine?" data-mode="summary">What's wrong?</button>
+            <button data-question="Why is it failing?" data-mode="summary">Why?</button>
+            <button data-question="How do I fix it?" data-mode="procedure">How do I fix it?</button>
+          </div>
+
+          <div class="ask-row">
+            <input id="ai-question" type="text" placeholder="Ask about the machine…" autocomplete="off"
+                   aria-label="Question for the copilot">
+            <button id="ai-ask" class="btn primary" type="button">Ask</button>
+          </div>
+
+          <div class="ai-output">
+            <p class="ai-empty" id="ai-empty">
+              Ask a question, or pick one above. The answer is grounded on the frame
+              the twin is showing right now.
+            </p>
+            <div class="answer-panel" id="answer-panel" hidden>
+              <div class="grounded" id="ai-meta" hidden></div>
+              <p class="ai-answer" id="ai-answer" aria-live="polite" hidden></p>
+              <div class="diagnosis" id="ai-diagnosis" hidden></div>
+              <div class="tools" id="ai-tools" hidden></div>
+              <div class="steps" id="ai-steps" hidden></div>
+              <p class="disclaimer" id="ai-disclaimer" hidden></p>
+            </div>
           </div>
         </div>
-        <div id="lab-active" class="lab-active-list">
-          <span class="hint">No active injections — nominal physics running.</span>
+
+        <div class="tab-panel" data-tab-panel="lab" hidden>
+          <section class="panel lab" id="scenario-lab">
+            <div class="lab-head">
+              <h3>Scenario Lab</h3>
+              <span class="chip warn">Injected (hidden from predictor)</span>
+            </div>
+            <p class="lab-sub">deterministic, seek-safe injections — the predictor sees measured signals only</p>
+
+            <div class="lab-presets-wrap">
+              <span class="lab-label">Demo presets</span>
+              <div id="lab-presets" class="presets"></div>
+            </div>
+
+            <form id="lab-form" class="lab-controls">
+              <label class="lab-field">
+                <span>Turbine</span>
+                <select id="lab-turbine" aria-label="Target turbine"></select>
+              </label>
+
+              <label class="lab-field">
+                <span>Fault / Event / Modifier</span>
+                <select id="lab-type" aria-label="Injection type"></select>
+              </label>
+
+              <label class="lab-field">
+                <span>Severity <strong id="lab-severity-val">0.70</strong></span>
+                <input id="lab-severity" type="range" min="0" max="1" step="0.05" value="0.7"
+                       aria-label="Severity">
+              </label>
+
+              <div class="lab-field">
+                <span>Onset (asset h)</span>
+                <div class="lab-onset-row">
+                  <label class="lab-check">
+                    <input id="lab-onset-now" type="checkbox" checked>
+                    <span>Now</span>
+                  </label>
+                  <input id="lab-onset-h" type="number" min="0" step="1" value="0" disabled
+                         aria-label="Onset asset hours">
+                </div>
+              </div>
+
+              <label class="lab-field">
+                <span>Progression</span>
+                <select id="lab-progression" aria-label="Progression kind">
+                  <option value="ramp">ramp</option>
+                  <option value="step">step</option>
+                  <option value="intermittent">intermittent</option>
+                  <option value="stepwise">stepwise</option>
+                </select>
+              </label>
+
+              <label class="lab-field">
+                <span>Duration (h)</span>
+                <input id="lab-duration" type="number" min="0" step="1" value="240"
+                       aria-label="Duration hours">
+              </label>
+
+              <label class="lab-field" id="lab-signal-wrap" hidden>
+                <span>Target sensor</span>
+                <select id="lab-signal" aria-label="Target sensor signal"></select>
+              </label>
+
+              <div class="lab-submit-wrap">
+                <button id="lab-inject" type="submit" class="btn primary">Inject</button>
+              </div>
+            </form>
+
+            <div class="lab-footer">
+              <div class="lab-active-head">
+                <span class="lab-label">Active injections</span>
+                <div class="lab-actions">
+                  <button id="lab-reset" type="button" class="btn">Reset</button>
+                  <button id="lab-save" type="button" class="btn">Save JSON</button>
+                  <button id="lab-load-btn" type="button" class="btn">Load JSON</button>
+                  <input id="lab-load-file" type="file" accept="application/json,.json" hidden>
+                </div>
+              </div>
+              <div id="lab-active" class="lab-active-list">
+                <span class="hint">No active injections — nominal physics running.</span>
+              </div>
+              <div id="lab-signals" class="lab-signals"></div>
+            </div>
+          </section>
         </div>
-        <div id="lab-signals" class="lab-signals"></div>
-      </div>
-    </section>
 
-    <section class="panel ai" id="ai">
-      <div class="panel-head">
-        <h2>AI COPILOT</h2>
-        <span class="hint">grounded on the live frame · no numbers invented</span>
-      </div>
-
-      <div class="presets" id="ai-presets">
-        <button data-question="What is wrong with the turbine?" data-mode="summary">What's wrong?</button>
-        <button data-question="Why is it failing?" data-mode="summary">Why is it failing?</button>
-        <button data-question="How do I fix it?" data-mode="procedure">How do I fix it?</button>
-      </div>
-
-      <div class="ask-row">
-        <input id="ai-question" type="text" placeholder="Ask about the machine…" autocomplete="off"
-               aria-label="Question for the copilot">
-        <select id="ai-mode" aria-label="Answer type">
-          <option value="summary">answer</option>
-          <option value="procedure">repair plan</option>
-        </select>
-        <button id="ai-ask" class="btn">Ask</button>
-      </div>
-
-      <div class="ai-output">
-        <p class="ai-empty" id="ai-empty">
-          Ask a question, or pick one above. The answer is grounded on the frame
-          the twin is showing right now.
-        </p>
-        <p class="ai-answer" id="ai-answer" aria-live="polite" hidden></p>
-        <div class="ai-meta" id="ai-meta" hidden></div>
-        <div class="diagnosis" id="ai-diagnosis" hidden></div>
-        <div class="tools" id="ai-tools" hidden></div>
-        <div class="steps" id="ai-steps" hidden></div>
-        <p class="disclaimer" id="ai-disclaimer" hidden></p>
-      </div>
-    </section>
-  </main>
+        <div class="tab-panel" data-tab-panel="alerts" hidden>
+          <div class="alerts-head">
+            <h3>Fleet Alerts</h3>
+            <span class="hint">live predictor events for this turbine</span>
+          </div>
+          <div id="alerts" class="alerts">
+            <span class="hint">No events yet — the predictor is listening.</span>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>
