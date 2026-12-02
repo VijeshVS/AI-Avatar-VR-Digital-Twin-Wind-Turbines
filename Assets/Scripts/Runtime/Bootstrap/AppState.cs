@@ -11,9 +11,10 @@ namespace Vrar.Bootstrap
     ///
     /// It lives on a <see cref="DontDestroyOnLoad"/> root created by the Boot
     /// scene, so SiteSelect and the additive SiteWorld are both talking to the
-    /// same object. The endpoint resolution mirrors the single-turbine bootstrap
-    /// (command-line argument, then environment variable, then localhost) because
-    /// a developer who runs one scene runs the other.
+    /// same object. The endpoint resolution is command line, then environment,
+    /// then the URL this device remembered from the connect prompt, then
+    /// localhost, because a developer who runs one scene runs the other and an
+    /// exported build has neither of the first two.
     /// </summary>
     public sealed class AppState : MonoBehaviour
     {
@@ -30,10 +31,20 @@ namespace Vrar.Bootstrap
 
         public static AppState Instance => _instance;
 
+        /// <summary>Raised after the service URL changed, with the new URL.</summary>
+        public event Action<string> EndpointChanged;
+
         public FleetClient Fleet { get; private set; }
         public ProjectSettings Settings { get; } = new ProjectSettings();
 
         public string Endpoint { get; private set; } = string.Empty;
+
+        /// <summary>True when the command line or environment chose the endpoint.</summary>
+        public bool EndpointFromLaunch { get; private set; }
+
+        /// <summary>True when this device has a remembered endpoint.</summary>
+        public bool EndpointSaved { get; private set; }
+
         public SiteInfo CurrentSite { get; private set; }
         public TurbineInfo[] CurrentTurbines { get; private set; }
         public string SelectedTurbineId { get; private set; } = string.Empty;
@@ -90,7 +101,10 @@ namespace Vrar.Bootstrap
             _instance = this;
             DontDestroyOnLoad(gameObject);
 
-            Endpoint = ResolveEndpoint();
+            Endpoint = ResolveEndpoint(out bool fromLaunch);
+            EndpointFromLaunch = fromLaunch;
+            EndpointSaved = !fromLaunch && BackendEndpoint.HasSaved;
+
             Fleet = gameObject.GetComponent<FleetClient>() ?? gameObject.AddComponent<FleetClient>();
             Fleet.Configure(Endpoint);
 
@@ -163,19 +177,70 @@ namespace Vrar.Bootstrap
             SelectedTurbineId = string.Empty;
         }
 
-        private static string ResolveEndpoint()
+        /// <summary>
+        /// Point every reader at a new service and remember it on the device.
+        /// Returns false with a reason when the URL cannot be a base URL.
+        /// </summary>
+        public bool SetEndpoint(string input, out string error)
         {
+            if (!BackendEndpoint.TryNormalize(input, out string endpoint, out error))
+            {
+                return false;
+            }
+
+            BackendEndpoint.Save(endpoint);
+            EndpointSaved = true;
+            ApplyEndpoint(endpoint);
+            return true;
+        }
+
+        private void ApplyEndpoint(string endpoint)
+        {
+            bool changed = !string.Equals(Endpoint, endpoint, StringComparison.Ordinal);
+            Endpoint = endpoint;
+            Fleet.Configure(endpoint);
+
+            if (changed)
+            {
+                EndpointChanged?.Invoke(endpoint);
+            }
+
+            // Reconnect only a poller that was already running. Boot configures
+            // before the map starts, and a test world is built with no service.
+            if (Fleet.IsPolling)
+            {
+                Fleet.Reconnect();
+            }
+        }
+
+        private static string ResolveEndpoint(out bool fromLaunch)
+        {
+            fromLaunch = false;
             string[] arguments = System.Environment.GetCommandLineArgs();
             for (int i = 0; i < arguments.Length - 1; i++)
             {
                 if (arguments[i] == FleetArgument && !string.IsNullOrWhiteSpace(arguments[i + 1]))
                 {
+                    fromLaunch = true;
                     return arguments[i + 1].TrimEnd('/');
                 }
             }
 
             string fromEnvironment = System.Environment.GetEnvironmentVariable(EndpointEnvironment);
-            return string.IsNullOrWhiteSpace(fromEnvironment) ? "http://127.0.0.1:8000" : fromEnvironment.TrimEnd('/');
+            if (!string.IsNullOrWhiteSpace(fromEnvironment))
+            {
+                fromLaunch = true;
+                return fromEnvironment.TrimEnd('/');
+            }
+
+            string saved = BackendEndpoint.Saved;
+            if (saved.Length > 0
+                && BackendEndpoint.TryNormalize(saved, out string remembered, out _))
+            {
+                return remembered;
+            }
+
+            return BackendEndpoint.Default;
         }
 
         private static string ResolveSite()

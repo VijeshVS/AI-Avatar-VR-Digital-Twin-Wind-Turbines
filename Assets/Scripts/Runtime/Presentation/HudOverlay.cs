@@ -4,6 +4,7 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using Vrar.Bootstrap;
 using Vrar.Health;
 using Vrar.Turbine;
 
@@ -249,6 +250,12 @@ namespace Vrar.Presentation
         /// </summary>
         private void ReadKeyboard()
         {
+            if (BackendDialog.IsOpen)
+            {
+                // The URL field owns the keyboard; digits and Tab are text now.
+                return;
+            }
+
             Keyboard keyboard = Keyboard.current;
             if (keyboard == null)
             {
@@ -292,7 +299,7 @@ namespace Vrar.Presentation
 
         private void OnGUI()
         {
-            if (!_panelEnabled)
+            if (!_panelEnabled || BackendDialog.IsOpen)
             {
                 PointerOver = false;
                 return;

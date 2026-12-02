@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Vrar.Bootstrap;
 using Vrar.Turbine;
 
 namespace Vrar.Presentation
@@ -99,7 +100,7 @@ namespace Vrar.Presentation
 
         private void Update()
         {
-            if (_avatar == null || _turbines == null)
+            if (_avatar == null || _turbines == null || BackendDialog.IsOpen)
             {
                 return;
             }

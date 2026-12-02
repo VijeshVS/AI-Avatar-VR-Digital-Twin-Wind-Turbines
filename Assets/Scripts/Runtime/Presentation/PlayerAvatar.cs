@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.InputSystem;
 using UnityEngine.Playables;
+using Vrar.Bootstrap;
 
 namespace Vrar.Presentation
 {
@@ -777,6 +778,15 @@ namespace Vrar.Presentation
         {
             if (_controller == null)
             {
+                return;
+            }
+
+            // The backend dialog is typed into: WASD and Space are URL characters
+            // while it is open, not walking and jumping.
+            if (BackendDialog.IsOpen)
+            {
+                _horizontal = Vector3.zero;
+                UpdateAnimation();
                 return;
             }
 

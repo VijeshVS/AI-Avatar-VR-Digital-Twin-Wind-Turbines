@@ -30,6 +30,7 @@ namespace Vrar.Fleet
         public event Action RiskUpdated;
 
         public string Endpoint => _endpoint;
+        public bool IsPolling => _polling;
         public SiteListPayload SitesPayload { get; private set; }
         public FleetRiskPayload RiskPayload { get; private set; }
         public bool Online { get; private set; }
@@ -42,7 +43,27 @@ namespace Vrar.Fleet
 
         public void Configure(string endpoint)
         {
-            _endpoint = string.IsNullOrEmpty(endpoint) ? _endpoint : endpoint.TrimEnd('/');
+            string next = string.IsNullOrWhiteSpace(endpoint) ? _endpoint : endpoint.TrimEnd('/');
+            if (string.Equals(next, _endpoint, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            // The old service's answer must not outlive the URL it came from:
+            // the map would keep showing the previous farm while the new one
+            // connects, and a stale risk row would colour the new list.
+            _endpoint = next;
+            SitesPayload = null;
+            RiskPayload = null;
+            Online = false;
+            LastError = null;
+        }
+
+        /// <summary>Restart the poller so both payloads come from the new service now.</summary>
+        public void Reconnect()
+        {
+            StopPolling();
+            StartPolling();
         }
 
         public string SitesUrl => $"{_endpoint}/api/sites";
@@ -128,10 +149,18 @@ namespace Vrar.Fleet
 
         public IEnumerator FetchSites(Action<bool> done)
         {
+            string endpoint = _endpoint;
             using (UnityWebRequest request = UnityWebRequest.Get(SitesUrl))
             {
                 request.timeout = _timeoutSeconds;
                 yield return request.SendWebRequest();
+
+                if (!string.Equals(endpoint, _endpoint, StringComparison.Ordinal))
+                {
+                    // The operator changed the backend while this was in flight.
+                    done?.Invoke(false);
+                    yield break;
+                }
 
                 if (request.result == UnityWebRequest.Result.Success)
                 {
@@ -187,10 +216,16 @@ namespace Vrar.Fleet
 
         public IEnumerator FetchRisk(Action published = null)
         {
+            string endpoint = _endpoint;
             using (UnityWebRequest request = UnityWebRequest.Get(RiskUrl()))
             {
                 request.timeout = _timeoutSeconds;
                 yield return request.SendWebRequest();
+
+                if (!string.Equals(endpoint, _endpoint, StringComparison.Ordinal))
+                {
+                    yield break;
+                }
 
                 if (request.result != UnityWebRequest.Result.Success)
                 {

@@ -38,7 +38,7 @@ namespace Vrar.Bootstrap
         private const string Notice =
             "Synthetic data demonstrator — every turbine, fault and forecast is simulated by the telemetry service.";
         private const string Controls =
-            "UP/DOWN SELECT  ·  ENTER SITE  ·  IN WORLD: DRAG LOOK, WASD WALK, C VIEW";
+            "UP/DOWN SELECT  ·  ENTER SITE  ·  B BACKEND  ·  IN WORLD: WASD WALK, C VIEW";
         private const string DossierHeading = "SITE DOSSIER";
         private const string MachinesHeading = "MACHINES BY RISK";
         private const string EnterLabel = "ENTER SITE  ›";
@@ -168,12 +168,18 @@ namespace Vrar.Bootstrap
                 SetVisible(true);
             }
 
-            if (!_visible || _app.HasSite || _entering)
+            if (!_visible || _app.HasSite || _entering || BackendDialog.IsOpen)
             {
                 return;
             }
 
             Keyboard keyboard = Keyboard.current;
+            if (keyboard != null && keyboard.bKey.wasPressedThisFrame)
+            {
+                BackendDialog.EnsureExists().Open();
+                return;
+            }
+
             SiteInfo[] sites = _app.Fleet.SitesPayload?.sites;
             if (keyboard == null || sites == null || sites.Length == 0)
             {
@@ -200,7 +206,7 @@ namespace Vrar.Bootstrap
 
         private void OnGUI()
         {
-            if (!_visible || _app.HasSite)
+            if (!_visible || _app.HasSite || BackendDialog.IsOpen)
             {
                 return;
             }
@@ -353,12 +359,14 @@ namespace Vrar.Bootstrap
             Fill(new Rect(0f, top, width, 1f), Hairline);
 
             var retry = new Rect(width - margin - 78f, top + (FooterHeight - 26f) * 0.5f, 78f, 26f);
+            var backend = new Rect(retry.x - 8f - 92f, retry.y, 92f, 26f);
             bool retryPressed = Chip(retry, "Retry");
+            bool backendPressed = Chip(backend, "Backend");
 
             Label(new Rect(margin, top + 15f, 480f, 16f), Controls, _hint);
 
             float noticeX = margin + 490f;
-            float noticeWidth = retry.x - noticeX - 24f;
+            float noticeWidth = backend.x - noticeX - 24f;
             if (noticeWidth > 240f)
             {
                 bool hasError = !string.IsNullOrEmpty(_status);
@@ -373,6 +381,11 @@ namespace Vrar.Bootstrap
             {
                 _status = string.Empty;
                 _app.Fleet.Refresh();
+            }
+
+            if (backendPressed)
+            {
+                BackendDialog.EnsureExists().Open();
             }
         }
 

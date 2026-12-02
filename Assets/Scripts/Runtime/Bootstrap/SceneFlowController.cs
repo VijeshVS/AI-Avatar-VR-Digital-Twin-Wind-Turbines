@@ -15,11 +15,15 @@ namespace Vrar.Bootstrap
     /// </summary>
     public sealed class BootController : MonoBehaviour
     {
+        private const string ConfigureArgument = "-vrar-configure";
+
         [SerializeField] private bool _skipIfWorldSceneArgument;
 
         private void Awake()
         {
-            AppState.EnsureExists();
+            // Do not start polling before the URL is known: the connect prompt
+            // would otherwise be talking to localhost behind the operator's back.
+            AppState.EnsureExists(pollImmediately: false);
         }
 
         private IEnumerator Start()
@@ -31,15 +35,44 @@ namespace Vrar.Bootstrap
                 yield break;
             }
 
+            AppState app = AppState.Instance;
+            bool forced = HasArgument(ConfigureArgument);
+
+            // A build handed to someone else has no command line and no saved
+            // endpoint, so ask once and remember the answer. Development launches
+            // that pass an endpoint skip the question; -vrar-configure asks again.
+            if (!Application.isBatchMode
+                && app != null
+                && !app.EndpointFromLaunch
+                && (forced || !app.EndpointSaved))
+            {
+                BackendDialog dialog = BackendDialog.EnsureExists();
+                dialog.Open(cancellable: false);
+                while (BackendDialog.IsOpen)
+                {
+                    yield return null;
+                }
+
+                if (!dialog.Connected)
+                {
+                    yield break;
+                }
+            }
+
             yield return SceneFlow.LoadSiteSelect();
             SceneManager.SetActiveScene(SceneManager.GetSceneByName(AppState.SiteSelectScene));
         }
 
         private static bool HasWorldArgument()
         {
+            return HasArgument("-vrar-site") || HasArgument("-vrar-world");
+        }
+
+        private static bool HasArgument(string name)
+        {
             foreach (string argument in System.Environment.GetCommandLineArgs())
             {
-                if (argument == "-vrar-site" || argument == "-vrar-world")
+                if (argument == name)
                 {
                     return true;
                 }
