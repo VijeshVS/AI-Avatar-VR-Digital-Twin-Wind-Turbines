@@ -29,7 +29,7 @@ namespace Vrar.Bootstrap
         private const string TurbineArgument = "-vrar-turbine";
         private const string FollowEnvironment = "VRAR_FOLLOW";
         private const string TurbineEnvironment = "VRAR_TURBINE_ID";
-        private const string DefaultEndpoint = "http://127.0.0.1:8000";
+        private const string DefaultEndpoint = BackendEndpoint.Default;
         private const string DefaultTurbineId = "T1";
         private const string SamplePath = "telemetry_sample.json";
 
@@ -393,7 +393,15 @@ namespace Vrar.Bootstrap
             }
 
             string fromEnvironment = System.Environment.GetEnvironmentVariable("VRAR_TELEMETRY_ENDPOINT");
-            return string.IsNullOrWhiteSpace(fromEnvironment) ? DefaultEndpoint : fromEnvironment.TrimEnd('/');
+            if (!string.IsNullOrWhiteSpace(fromEnvironment))
+            {
+                return fromEnvironment.TrimEnd('/');
+            }
+
+            return BackendEndpoint.Saved.Length > 0
+                && BackendEndpoint.TryNormalize(BackendEndpoint.Saved, out string saved, out _)
+                    ? saved
+                    : DefaultEndpoint;
         }
 
         private static bool HasArgument(string name)

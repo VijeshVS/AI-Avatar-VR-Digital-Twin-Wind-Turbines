@@ -33,6 +33,13 @@ Unity -batchmode -quit -projectPath . \
 The Editor menu **VRAR → Phase 5 → Build Scene Set** does the same from the GUI.
 `Boot` is first in the build list, so a build opens the map.
 
+On first launch `Boot` asks for the telemetry service URL, prefilled with
+`http://127.0.0.1:8000`. The URL is validated and remembered on the device, so
+later launches open straight into the map. Change it from **Backend** in the map
+footer (or in the in-world fleet panel): the fleet ranking, the turbine clients
+and the alert stream all rebind without a restart. `-vrar-configure` asks again
+even when a URL is already saved, and `-vrar-endpoint` still wins for development.
+
 ### Skip the map
 
 ```
@@ -46,6 +53,7 @@ The Editor menu **VRAR → Phase 5 → Build Scene Set** does the same from the 
 | Key | |
 | --- | --- |
 | `WASD` | walk |
+| `B` | on the map: edit the backend URL |
 | `Shift` | run |
 | `Space` | jump |
 | mouse | look (the pointer is captured while playing) |

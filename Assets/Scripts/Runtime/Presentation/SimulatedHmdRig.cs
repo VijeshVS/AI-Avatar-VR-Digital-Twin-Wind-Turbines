@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using Vrar.Bootstrap;
 
 namespace Vrar.Presentation
 {
@@ -117,6 +118,11 @@ namespace Vrar.Presentation
 
         private void Update()
         {
+            if (BackendDialog.IsOpen)
+            {
+                return;
+            }
+
             ReadMove();
             if (_autoFlying)
             {

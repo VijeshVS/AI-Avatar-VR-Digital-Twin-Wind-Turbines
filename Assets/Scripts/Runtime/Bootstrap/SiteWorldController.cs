@@ -175,6 +175,11 @@ namespace Vrar.Bootstrap
             {
                 _app.Fleet.RiskUpdated += ApplyRisk;
             }
+
+            if (_app != null)
+            {
+                _app.EndpointChanged += HandleEndpointChanged;
+            }
         }
 
         private void OnDisable()
@@ -182,6 +187,11 @@ namespace Vrar.Bootstrap
             if (_app != null && _app.Fleet != null)
             {
                 _app.Fleet.RiskUpdated -= ApplyRisk;
+            }
+
+            if (_app != null)
+            {
+                _app.EndpointChanged -= HandleEndpointChanged;
             }
 
             _events?.Disconnect();
@@ -757,6 +767,22 @@ namespace Vrar.Bootstrap
             {
                 view.Row = risk.Row(view.Id);
                 view.Beacon?.SetRow(view.Row);
+            }
+        }
+
+        /// <summary>
+        /// The operator changed the backend from the in-world panel: point the
+        /// alert stream and every machine's client at it without rebuilding the
+        /// world. The map and the fleet ranking are already reconfigured by
+        /// <see cref="AppState.SetEndpoint"/>.
+        /// </summary>
+        private void HandleEndpointChanged(string endpoint)
+        {
+            _events?.Connect(endpoint, Site?.id);
+
+            foreach (TurbineView view in _turbines)
+            {
+                view.Client?.Bind(endpoint, view.Id, view.Rig);
             }
         }
 

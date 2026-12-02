@@ -115,7 +115,7 @@ namespace Vrar.Presentation
             _hitRects.Clear();
             PointerOver = false;
 
-            if (_world == null || !_world.IsReady)
+            if (_world == null || !_world.IsReady || BackendDialog.IsOpen)
             {
                 return;
             }
@@ -252,10 +252,21 @@ namespace Vrar.Presentation
 
             GUI.EndScrollView();
 
-            var back = new Rect(panel.x + 12f, panel.yMax - FooterHeight + 2f, width - 24f, 34f);
+            const float backendWidth = 96f;
+            var back = new Rect(
+                panel.x + 12f,
+                panel.yMax - FooterHeight + 2f,
+                width - 24f - backendWidth - 8f,
+                34f);
             if (Chip(back, "←  Return to map", Accent))
             {
                 _world.ReturnToMap();
+            }
+
+            var backend = new Rect(back.xMax + 8f, back.y, backendWidth, 34f);
+            if (Chip(backend, "BACKEND", Accent))
+            {
+                BackendDialog.EnsureExists().Open();
             }
 
             return panel.yMax;
