@@ -26,9 +26,38 @@ namespace Vrar.Turbine
         private Quaternion[] _bladeRestRotations = Array.Empty<Quaternion>();
         private string _identityId;
 
+        /// <summary>
+        /// Rotor speed used before this machine has ever received a frame. The
+        /// world only streams the selected machine and its neighbours, so a
+        /// turbine on the far side of the site would otherwise stand with frozen
+        /// blades until the operator walked into range.
+        /// </summary>
+        private const float IdleRpm = 12.6f;
+
+        private const float RotorSnapThreshold = 45f;
+        private const float RotorCorrectionHalfLife = 0.09f;
+
+        private float _visualAzimuth;
+        private float _visualYaw;
+        private float _visualRpm = IdleRpm;
+        private float _rotorCorrection;
+        private bool _hasVisualAzimuth;
+
         public IReadOnlyList<ComponentAvatar> Avatars => _avatars;
         public Transform Rotor => _rotor;
         public TelemetryFrame LastFrame { get; private set; }
+
+        /// <summary>
+        /// Ease the rotor toward a telemetry frame instead of snapping to its
+        /// azimuth. The live client turns this on: a 4 Hz frame arriving a few
+        /// degrees off the dead-reckoned phase is invisible in the wide shot but
+        /// reads as a stutter when the inspection camera is close to the blades.
+        /// Tests and tooling leave it off and keep the exact one-frame contract.
+        /// </summary>
+        public bool SmoothRotor { get; set; }
+
+        /// <summary>Degrees of phase the rig is still easing out after a frame.</summary>
+        public float PendingRotorCorrection => _rotorCorrection;
 
         /// <summary>
         /// Identity of the machine this rig is displaying: the id it was built
@@ -54,6 +83,53 @@ namespace Vrar.Turbine
         private void Awake()
         {
             ResolveFromHierarchy();
+        }
+
+        /// <summary>
+        /// Keep the blades turning between telemetry frames, and on machines that
+        /// are not streaming at all.
+        ///
+        /// The service integrates the absolute rotor azimuth, so a frame snaps the
+        /// rotor to the right phase. Between frames (and for the distant machines
+        /// the world has put to sleep) this dead-reckons from the last known rpm.
+        /// Without it a far turbine's blades stood still until the operator came
+        /// within 150 m, then jumped into motion.
+        /// </summary>
+        private void Update()
+        {
+            if (_rotor == null)
+            {
+                return;
+            }
+
+            if (!_hasVisualAzimuth)
+            {
+                // A rig that has never seen a frame starts from whatever pose it
+                // was built in, so the first spin does not snap the blades.
+                Vector3 euler = _rotor.localEulerAngles;
+                _visualAzimuth = euler.z;
+                _visualYaw = euler.y;
+                _hasVisualAzimuth = true;
+            }
+
+            float deltaTime = Time.deltaTime;
+
+            if (_visualRpm > 0.01f)
+            {
+                _visualAzimuth = Mathf.Repeat(_visualAzimuth + _visualRpm * 6f * deltaTime, 360f);
+            }
+
+            // The frame's phase is a snapshot: the rotor kept turning while the
+            // request was in flight. Rather than snapping back to it, carry the
+            // residual error and bleed it out over the next few frames.
+            if (Mathf.Abs(_rotorCorrection) > 0.0005f)
+            {
+                float step = _rotorCorrection * (1f - Mathf.Exp(-deltaTime / RotorCorrectionHalfLife));
+                _visualAzimuth = Mathf.Repeat(_visualAzimuth + step, 360f);
+                _rotorCorrection -= step;
+            }
+
+            _rotor.localRotation = Quaternion.Euler(0f, _visualYaw, _visualAzimuth);
         }
 
         public void Assign(
@@ -229,9 +305,39 @@ namespace Vrar.Turbine
 
             // The service integrates rotor azimuth, so the visual phase lines up
             // with the once-per-rev vibration signature instead of drifting.
-            float azimuth = frame.Signal("rotor_angle_deg");
+            float azimuth = Mathf.Repeat(frame.Signal("rotor_angle_deg"), 360f);
             float yaw = frame.environment != null ? frame.environment.yaw_deg : 0f;
-            _rotor.localRotation = Quaternion.Euler(0f, yaw, azimuth);
+            _visualYaw = yaw;
+
+            if (frame.environment != null)
+            {
+                _visualRpm = Mathf.Max(0f, frame.environment.rotor_rpm);
+            }
+
+            if (!SmoothRotor || !_hasVisualAzimuth)
+            {
+                _visualAzimuth = azimuth;
+                _rotorCorrection = 0f;
+            }
+            else
+            {
+                float error = Mathf.DeltaAngle(_visualAzimuth, azimuth);
+                if (Mathf.Abs(error) > RotorSnapThreshold)
+                {
+                    // The phase is genuinely elsewhere — the machine was asleep,
+                    // or the service restarted. Sweeping half a revolution would
+                    // look worse than a single cut.
+                    _visualAzimuth = azimuth;
+                    _rotorCorrection = 0f;
+                }
+                else
+                {
+                    _rotorCorrection = error;
+                }
+            }
+
+            _hasVisualAzimuth = true;
+            _rotor.localRotation = Quaternion.Euler(0f, yaw, _visualAzimuth);
         }
 
         private void ApplyBladeAttitude(TelemetryFrame frame)

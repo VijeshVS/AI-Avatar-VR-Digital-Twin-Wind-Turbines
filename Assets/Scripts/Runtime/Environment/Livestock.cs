@@ -69,9 +69,11 @@ namespace Vrar.Environment
         /// <summary>How many times the packing disc may grow before a member is dropped.</summary>
         private const int GrowthSteps = 5;
 
-        public static GameObject Build(Vector3 site, Vector3 viewpoint)
+        public static GameObject Build(Vector3 site, Vector3 viewpoint, IGroundQuery ground = null,
+            System.Func<Vector3, bool> keepClear = null, float scale = 1f)
         {
             var holder = new GameObject("Livestock");
+            ground ??= MvpGround.Instance;
             var random = new System.Random(4711);
             int seed = 1;
 
@@ -87,7 +89,8 @@ namespace Vrar.Environment
                 float gap = SeparationFactor * footprint;
                 float homeRadius = ClusterRadius(herd.Count, footprint) * 1.15f;
 
-                if (!TryFindSpot(site, viewpoint, herd, homes, reaches, homeRadius + footprint, out Vector3 home))
+                if (!TryFindSpot(site, viewpoint, herd, homes, reaches, homeRadius + footprint,
+                        ground, keepClear, out Vector3 home))
                 {
                     continue;
                 }
@@ -102,7 +105,8 @@ namespace Vrar.Environment
                 for (int i = 0; i < herd.Count; i++)
                 {
                     Vector3 position;
-                    if (!TryPlaceHerd(random, home, herd.Count, gap, footprint, homeRadius, members, out position))
+                    if (!TryPlaceHerd(random, home, herd.Count, gap, footprint, homeRadius, members,
+                            ground, out position))
                     {
                         continue;
                     }
@@ -110,9 +114,9 @@ namespace Vrar.Environment
                     members.Add(position);
 
                     Color coat = Jitter(herd.Colour, herd.Variation, (float)random.NextDouble() * 2f - 1f);
-                    Animal.Spawn(parent.transform, position, herd.Scale, coat,
+                    Animal.Spawn(parent.transform, position, herd.Scale * scale, coat,
                         herd.WalkSpeed * Mathf.Lerp(0.85f, 1.15f, (float)random.NextDouble()), seed++,
-                        home, homeRadius);
+                        home, homeRadius, ground);
                 }
             }
 
@@ -139,7 +143,8 @@ namespace Vrar.Environment
         /// the animal or squeezing it in on top of a neighbour.
         /// </summary>
         private static bool TryPlaceHerd(System.Random random, Vector3 home, int herdSize, float gap,
-            float footprint, float homeRadius, List<Vector3> members, out Vector3 position)
+            float footprint, float homeRadius, List<Vector3> members, IGroundQuery ground,
+            out Vector3 position)
         {
             float cluster = ClusterRadius(herdSize, footprint);
 
@@ -151,7 +156,7 @@ namespace Vrar.Environment
                 // otherwise fit, and never past the herd's home range, because the
                 // solver would clamp a member straight back inside it.
                 if (TryPlaceMember(random, home, Mathf.Min(cluster, homeRadius), gap, footprint, members,
-                        out position))
+                        ground, out position))
                 {
                     return true;
                 }
@@ -168,7 +173,8 @@ namespace Vrar.Environment
         /// ground the terrain says will hold a grazer, and out of the camera's lap.
         /// </summary>
         private static bool TryFindSpot(Vector3 site, Vector3 viewpoint, Herd herd,
-            List<Vector3> homes, List<float> reaches, float herdReach, out Vector3 spot)
+            List<Vector3> homes, List<float> reaches, float herdReach,
+            IGroundQuery ground, System.Func<Vector3, bool> keepClear, out Vector3 spot)
         {
             var random = new System.Random((int)(herd.BandNear * 31f + herd.BandFar));
             spot = default;
@@ -212,13 +218,18 @@ namespace Vrar.Environment
                     continue;
                 }
 
-                TerrainBuilder.WeightsAt(candidate.x, candidate.z, out float grass, out _, out float dirt);
+                if (keepClear != null && !keepClear(candidate))
+                {
+                    continue;
+                }
+
+                ground.WeightsAt(candidate.x, candidate.z, out float grass, out _, out float dirt);
                 if (grass < 0.45f || dirt > 0.45f)
                 {
                     continue;
                 }
 
-                candidate.y = TerrainBuilder.HeightAt(candidate.x, candidate.z);
+                candidate.y = ground.HeightAt(candidate.x, candidate.z);
                 spot = candidate;
                 return true;
             }
@@ -232,7 +243,7 @@ namespace Vrar.Environment
         /// touch a neighbour, stand in a tree, or graze off the grass.
         /// </summary>
         private static bool TryPlaceMember(System.Random random, Vector3 home, float cluster, float gap,
-            float footprint, List<Vector3> members, out Vector3 position)
+            float footprint, List<Vector3> members, IGroundQuery ground, out Vector3 position)
         {
             for (int attempt = 0; attempt < PlacementAttempts; attempt++)
             {
@@ -260,7 +271,7 @@ namespace Vrar.Environment
                     continue;
                 }
 
-                TerrainBuilder.WeightsAt(candidate.x, candidate.z, out float grass, out _, out float dirt);
+                ground.WeightsAt(candidate.x, candidate.z, out float grass, out _, out float dirt);
                 if (grass < 0.45f || dirt > 0.45f)
                 {
                     continue;
@@ -273,7 +284,7 @@ namespace Vrar.Environment
                     continue;
                 }
 
-                candidate.y = TerrainBuilder.HeightAt(candidate.x, candidate.z);
+                candidate.y = ground.HeightAt(candidate.x, candidate.z);
                 position = candidate;
                 return true;
             }

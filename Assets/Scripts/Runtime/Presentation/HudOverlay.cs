@@ -45,7 +45,7 @@ namespace Vrar.Presentation
         private const string FactorsSection = "WHY THIS SCORE";
         private const string SwitcherSection = "SWITCH COMPONENT";
 
-        private static readonly Color PanelFill = new Color(0.05f, 0.06f, 0.08f, 0.88f);
+        private static readonly Color PanelFill = new Color(0.04f, 0.05f, 0.07f, 0.96f);
         private static readonly Color Accent = new Color(1f, 0.78f, 0.30f);
         private static readonly Color Muted = new Color(0.62f, 0.66f, 0.72f);
         private static readonly Color Faint = new Color(0.42f, 0.46f, 0.52f);
@@ -88,6 +88,7 @@ namespace Vrar.Presentation
         [SerializeField] private bool _connected = true;
         [SerializeField] private string _statusLine = string.Empty;
         [SerializeField, Min(60f)] private float _width = 900f;
+        [SerializeField] private bool _anchorRight;
 
         private readonly ComponentFocus _focus = new ComponentFocus();
         private readonly List<string> _ids = new List<string>();
@@ -98,6 +99,8 @@ namespace Vrar.Presentation
         private readonly HashSet<string> _seenEvents = new HashSet<string>();
         private string _alertText = string.Empty;
         private float _alertUntil;
+        private bool _panelEnabled = true;
+        private bool _operatorView;
 
         private GUIStyle _title;
         private GUIStyle _subtitle;
@@ -119,12 +122,68 @@ namespace Vrar.Presentation
 
         public ComponentFocus Focus => _focus;
 
+        /// <summary>False while the site world is walking, not inspecting.</summary>
+        public bool PanelEnabled => _panelEnabled;
+
         /// <summary>Panel width, capped so it never runs off a narrow Game view.</summary>
         private float PanelWidth => Mathf.Min(_width, Mathf.Max(320f, Screen.width - ViewportMargin));
+
+        /// <summary>
+        /// Left edge of the panel. The MVP scene anchors it left; the site world
+        /// anchors it right so the fleet list keeps the left margin.
+        /// </summary>
+        private float PanelX => _anchorRight
+            ? Mathf.Max(16f, Screen.width - PanelWidth - 16f)
+            : 16f;
+
+        /// <summary>Left edge of the readout, so another panel can sit beside it.</summary>
+        public float PanelLeft => PanelX;
 
         public void SetRig(TurbineRig rig)
         {
             _rig = rig;
+        }
+
+        /// <summary>Move the readout to the right edge of the view.</summary>
+        public void SetAnchorRight(bool anchorRight)
+        {
+            _anchorRight = anchorRight;
+        }
+
+        /// <summary>Narrow or widen the panel, e.g. to share the view with a list.</summary>
+        public void SetWidth(float width)
+        {
+            _width = Mathf.Max(320f, width);
+        }
+
+        /// <summary>
+        /// Show or hide the whole readout. The MVP scene always shows it; the site
+        /// world keeps it hidden while the operator is walking and brings it back
+        /// for the turbine inspection view, so Tab and Escape only mean something
+        /// once there is a machine to inspect.
+        /// </summary>
+        public void SetPanelEnabled(bool enabled)
+        {
+            _panelEnabled = enabled;
+            if (enabled)
+            {
+                return;
+            }
+
+            _focus.Clear();
+            PointerOver = false;
+            _rowRects.Clear();
+            _switcherRects.Clear();
+        }
+
+        /// <summary>
+        /// Swap the footer hints for the ones that apply when the panel belongs to
+        /// the site world's inspection view, where Escape returns to the operator
+        /// rather than opening the MVP's overview.
+        /// </summary>
+        public void SetOperatorView(bool operatorView)
+        {
+            _operatorView = operatorView;
         }
 
         public void SetFrame(Telemetry.TelemetryFrame frame, bool connected, string statusLine)
@@ -174,6 +233,11 @@ namespace Vrar.Presentation
 
         private void Update()
         {
+            if (!_panelEnabled)
+            {
+                return;
+            }
+
             SyncOrder();
             ReadKeyboard();
         }
@@ -228,6 +292,12 @@ namespace Vrar.Presentation
 
         private void OnGUI()
         {
+            if (!_panelEnabled)
+            {
+                PointerOver = false;
+                return;
+            }
+
             EnsureStyles();
 
             Layout layout = Measure();
@@ -253,7 +323,8 @@ namespace Vrar.Presentation
             {
                 float toastWidth = Mathf.Min(400f, Screen.width - 32f);
                 float toastHeight = _caption.CalcHeight(new GUIContent(_alertText), toastWidth - 24f) + 24f;
-                Rect toast = new Rect(Screen.width - toastWidth - 16f, 16f, toastWidth, toastHeight);
+                float toastX = _anchorRight ? 16f : Screen.width - toastWidth - 16f;
+                Rect toast = new Rect(toastX, 16f, toastWidth, toastHeight);
                 Color previous = GUI.color;
                 GUI.color = PanelFill;
                 GUI.DrawTexture(toast, Texture2D.whiteTexture);
@@ -262,7 +333,16 @@ namespace Vrar.Presentation
             }
 
             HandleClicks();
+
+            // Where the pointer is, in GUI space, for the world controller: a click
+            // that lands on the panel is a UI press, and must not also grab the
+            // mouse back for looking.
+            PointerOver = new Rect(PanelX, 16f, layout.Width, layout.PanelHeight)
+                .Contains(Event.current.mousePosition);
         }
+
+        /// <summary>True when the pointer is over this panel, so clicks belong to it.</summary>
+        public bool PointerOver { get; private set; }
 
         /// <summary>
         /// The dark panel, its accent rule and the header. Drawn rather than styled
@@ -270,7 +350,7 @@ namespace Vrar.Presentation
         /// </summary>
         private void DrawPanel(Layout layout)
         {
-            var panel = new Rect(16f, 16f, layout.Width, layout.PanelHeight);
+            var panel = new Rect(PanelX, 16f, layout.Width, layout.PanelHeight);
             Color previous = GUI.color;
 
             GUI.color = PanelFill;
@@ -623,7 +703,7 @@ namespace Vrar.Presentation
             {
                 Width = width,
                 Inner = inner,
-                X = 16f + PadX,
+                X = PanelX + PadX,
                 Focused = _focus.HasFocus && componentCount > 0,
                 Title = _title.CalcHeight(new GUIContent(TitleText), inner),
                 Subtitle = _subtitle.CalcHeight(new GUIContent(StatusText()), inner),
@@ -734,8 +814,15 @@ namespace Vrar.Presentation
             return component == null ? "no frame data for this component yet" : component.PrimaryReason();
         }
 
-        private static string HintText(bool focused)
+        private string HintText(bool focused)
         {
+            if (_operatorView)
+            {
+                return focused
+                    ? "← → or click to switch  ·  Tab cycles  ·  Esc returns to the operator"
+                    : "Tab cycles  ·  1-5 or click focuses  ·  Esc returns to the operator";
+            }
+
             return focused ? FocusHint : OverviewHint;
         }
 

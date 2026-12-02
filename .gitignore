@@ -43,6 +43,10 @@ venv/
 mono_crash.*.json
 crashlytics-build.properties
 
+# Unity crash-recovery scenes (local, regenerated after a crash)
+Assets/_Recovery/
+Assets/_Recovery.meta
+
 # Local tooling state
 .playwright-mcp/
 .vscode/settings.json

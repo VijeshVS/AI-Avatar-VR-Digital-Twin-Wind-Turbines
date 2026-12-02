@@ -22,9 +22,18 @@ namespace Vrar.Environment
         public const float PadRadius = 34f;
         private const float PadBlendWidth = 22f;
         private const float SiteMargin = 320f;
-        private const int GridResolution = 129;
+
+        /// <summary>
+        /// Ground samples per side. A site can be three kilometres across, so this
+        /// is the resolution the ground is seen at: the PoC used 224 over 2.8 km,
+        /// which is the same order. Below ~190 the ridges read as folded cardboard
+        /// once the grass and props are standing on them.
+        /// </summary>
+        private const int GridResolution = 193;
         private const float Amplitude = 26f;
         private const float TerrainScale = 210f;
+        private const float SlopeEpsilon = 6f;
+        private const float OcclusionRadius = 26f;
 
         /// <summary>Height of the ground at a world position.</summary>
         public static float HeightAt(SiteInfo site, IReadOnlyList<Vector2> turbinePositions, float x, float z)
@@ -71,6 +80,80 @@ namespace Vrar.Environment
             return BaseHeight(seed, x, z);
         }
 
+        /// <summary>Ground slope at a point: 0 flat, 1 vertical-ish.</summary>
+        public static float SlopeAt(SiteInfo site, IReadOnlyList<Vector2> turbinePositions, float x, float z)
+        {
+            float dx = HeightAt(site, turbinePositions, x + SlopeEpsilon, z)
+                       - HeightAt(site, turbinePositions, x - SlopeEpsilon, z);
+            float dz = HeightAt(site, turbinePositions, x, z + SlopeEpsilon)
+                       - HeightAt(site, turbinePositions, x, z - SlopeEpsilon);
+            return Mathf.Sqrt(dx * dx + dz * dz) / (2f * SlopeEpsilon);
+        }
+
+        /// <summary>
+        /// Layer weights at a point, in the order the terrain shader expects:
+        /// grass, rock, dirt. Rock takes the steep and the high ground, dirt rings
+        /// each foundation pad, grass covers the rest.
+        /// </summary>
+        public static void WeightsAt(SiteInfo site, IReadOnlyList<Vector2> turbinePositions,
+            float x, float z, out float grass, out float rock, out float dirt)
+        {
+            float height = HeightAt(site, turbinePositions, x, z);
+            float slope = SlopeAt(site, turbinePositions, x, z);
+
+            float steep = Mathf.InverseLerp(0.24f, 0.58f, slope);
+            float alpine = Mathf.InverseLerp(Amplitude * 0.72f, Amplitude, height);
+            rock = Mathf.Clamp01(Mathf.Max(steep, alpine));
+
+            float padDistance = NearestPadDistance(turbinePositions, x, z);
+            float bare = Mathf.InverseLerp(PadRadius * 1.4f, PadRadius * 0.82f, padDistance);
+            dirt = Mathf.Clamp01(bare - rock * 0.6f);
+
+            grass = Mathf.Clamp01(1f - rock - dirt);
+        }
+
+        /// <summary>Distance to the closest flattened pad, or a large number with none.</summary>
+        public static float NearestPadDistance(IReadOnlyList<Vector2> turbinePositions, float x, float z)
+        {
+            if (turbinePositions == null || turbinePositions.Count == 0)
+            {
+                return float.MaxValue;
+            }
+
+            float nearest = float.MaxValue;
+            for (int i = 0; i < turbinePositions.Count; i++)
+            {
+                float dx = x - turbinePositions[i].x;
+                float dz = z - turbinePositions[i].y;
+                nearest = Mathf.Min(nearest, Mathf.Sqrt(dx * dx + dz * dz));
+            }
+
+            return nearest;
+        }
+
+        /// <summary>
+        /// Cheap baked ambient occlusion: ground sitting below its neighbourhood is
+        /// in a hollow and is darkened. Shared with the PoC's terrain so the two
+        /// landscapes shade the same way.
+        /// </summary>
+        public static float OcclusionAt(SiteInfo site, IReadOnlyList<Vector2> turbinePositions,
+            float x, float z, float height)
+        {
+            float average = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = i * Mathf.PI * 0.5f;
+                average += HeightAt(site, turbinePositions,
+                    x + Mathf.Cos(angle) * OcclusionRadius, z + Mathf.Sin(angle) * OcclusionRadius);
+            }
+
+            average *= 0.25f;
+
+            float relative = height - average;
+            float occlusion = Mathf.Clamp01(0.5f - relative * 0.06f);
+            return Mathf.Lerp(0.55f, 1f, occlusion);
+        }
+
         private static float BaseHeight(float seed, float x, float z)
         {
             float sx = x / TerrainScale + seed * 0.037f;
@@ -115,12 +198,24 @@ namespace Vrar.Environment
         }
 
         /// <summary>
+        /// The direction the operator stands from a machine, chosen so the machine
+        /// is seen against the blue half of the landscape HDRI. The HDRI's sun sits
+        /// behind yaw ~140°, where the sky washes out to white; a camera looking
+        /// back along yaw 300° has that sun behind it, so the machine is front-lit
+        /// and the sky in shot is the blue part. Spawn and teleport share it, so
+        /// "go to" never turns the view into the glare.
+        /// </summary>
+        public static readonly Vector2 ViewBearing = new Vector2(0.985f, -0.174f);
+
+        /// <summary>
         /// A spawn point for the avatar: on a pad, clear of the machine.
         /// </summary>
         public static Vector3 SpawnPoint(SiteInfo site, IReadOnlyList<Vector2> turbinePositions, Vector2 first)
         {
-            Vector2 offset = new Vector2(38f, 26f).normalized;
-            Vector2 point = first + offset * 46f;
+            // Far enough back to frame the whole machine — a 140 m rotor does not
+            // fit in a 60° view from 46 m, and the PoC's establishing shot is a
+            // field-and-turbine composition, not a close-up of a tower.
+            Vector2 point = first + ViewBearing * 165f;
             return new Vector3(point.x, HeightAt(site, turbinePositions, point.x, point.y), point.y);
         }
 
@@ -161,11 +256,11 @@ namespace Vrar.Environment
 
                     // Rock on the ridges, dirt on the pads, grass between: the
                     // vertex-colour layer weights, same scheme as the terrain shader.
-                    float slope = Mathf.Sqrt(dx * dx + dz * dz) / (2f * cell);
-                    float rock = Mathf.Clamp01(Mathf.InverseLerp(0.30f, 0.60f, slope)
-                        + Mathf.InverseLerp(Amplitude * 0.75f, Amplitude, height));
-                    float dirt = Mathf.Clamp01(Mathf.InverseLerp(0.22f, 0.10f, slope) * (1f - rock));
-                    colors[index] = new Color(1f - rock - dirt, rock, dirt, 1f);
+                    WeightsAt(site, turbinePositions, x, z, out float grass, out float rock, out float dirt);
+                    // Alpha carries baked ambient occlusion; the site shader reads it
+                    // exactly as the PoC terrain does.
+                    float occlusion = OcclusionAt(site, turbinePositions, x, z, height);
+                    colors[index] = new Color(grass, rock, dirt, occlusion);
                 }
             }
 

@@ -114,7 +114,7 @@ namespace Vrar.Presentation
             _approachDirection = Vector3.zero;
 
             ComponentAvatar avatar = _rig != null && _focus != null ? _rig.Avatar(_focus.ComponentId) : null;
-            if (avatar == null || !TryGetWorldBounds(avatar, out Bounds bounds))
+            if (avatar == null || !ComponentFraming.TryGetBounds(avatar.transform, out Bounds bounds))
             {
                 return;
             }
@@ -154,7 +154,7 @@ namespace Vrar.Presentation
                 return;
             }
 
-            if (!TryGetWorldBounds(avatar, out Bounds bounds))
+            if (!ComponentFraming.TryGetBounds(avatar.transform, out Bounds bounds))
             {
                 return;
             }
@@ -178,7 +178,8 @@ namespace Vrar.Presentation
             }
 
             Vector3 outward = _approachDirection;
-            float distance = FramingDistance(bounds);
+            float distance = ComponentFraming.Distance(bounds, _camera != null ? _camera.fieldOfView : 60f,
+                _fill, _minDistance, _maxRadius, _conservativeAspect);
             Vector3 position = bounds.center + outward * distance;
 
             // Stay on the side of the machine the viewer is already on, but never
@@ -215,55 +216,6 @@ namespace Vrar.Presentation
             _returning = false;
             _returnPose = null;
             _approachDirection = Vector3.zero;
-        }
-
-        /// <summary>
-        /// Union of the avatar's renderer bounds in world space. Renderer bounds
-        /// are used rather than the transform because every avatar is an assembly
-        /// whose parts hang off the component root at different offsets.
-        /// </summary>
-        private static bool TryGetWorldBounds(ComponentAvatar avatar, out Bounds bounds)
-        {
-            bounds = new Bounds(avatar.transform.position, Vector3.zero);
-            bool any = false;
-            foreach (Renderer child in avatar.GetComponentsInChildren<Renderer>())
-            {
-                if (child == null)
-                {
-                    continue;
-                }
-
-                if (!any)
-                {
-                    bounds = child.bounds;
-                    any = true;
-                }
-                else
-                {
-                    bounds.Encapsulate(child.bounds);
-                }
-            }
-
-            return any;
-        }
-
-        /// <summary>
-        /// Distance at which a sphere of the component's radius fills
-        /// <c>_fill</c> of the frame. The horizontal field of view is solved at a
-        /// conservative 4:3 so the framing also holds on a narrower window.
-        /// </summary>
-        private float FramingDistance(Bounds bounds)
-        {
-            float radius = Mathf.Min(bounds.extents.magnitude, _maxRadius);
-            float verticalFov = _camera != null ? _camera.fieldOfView : 60f;
-
-            float horizontalFov = 2f * Mathf.Atan(
-                Mathf.Tan(verticalFov * 0.5f * Mathf.Deg2Rad) * _conservativeAspect) * Mathf.Rad2Deg;
-
-            float byHeight = radius / Mathf.Tan(verticalFov * 0.5f * Mathf.Deg2Rad);
-            float byWidth = radius / Mathf.Tan(horizontalFov * 0.5f * Mathf.Deg2Rad);
-
-            return Mathf.Max(_minDistance, Mathf.Max(byHeight, byWidth) / _fill + radius);
         }
     }
 }

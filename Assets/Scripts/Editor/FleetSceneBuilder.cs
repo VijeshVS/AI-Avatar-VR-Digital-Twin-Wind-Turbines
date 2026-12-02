@@ -43,6 +43,10 @@ namespace Vrar.EditorTools
 
         public static void BuildAll()
         {
+            // A site world is dressed at run time from these, so they must exist
+            // before any scene that can open one is saved.
+            EnvironmentAssets.EnsureRuntimeMaterials();
+
             BuildBoot();
             BuildSiteSelect();
             BuildSiteWorld();
@@ -54,6 +58,7 @@ namespace Vrar.EditorTools
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var root = new GameObject("Boot");
             root.AddComponent<BootController>();
+            BuildBackdrop();
             EditorSceneManager.MarkSceneDirty(scene);
             return Save(scene, root, BootPath);
         }
@@ -63,8 +68,51 @@ namespace Vrar.EditorTools
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var root = new GameObject("SiteSelect");
             root.AddComponent<SiteSelectController>();
+            BuildBackdrop();
             EditorSceneManager.MarkSceneDirty(scene);
             return Save(scene, root, SiteSelectPath);
+        }
+
+        /// <summary>
+        /// The MVP's viewing conditions without its landscape: the same HDRI sky,
+        /// the same two directional lights and a skybox-clearing camera. Boot and
+        /// the map are otherwise empty scenes, and an empty scene renders as Unity's
+        /// "No cameras rendering" void behind the IMGUI.
+        ///
+        /// Lights and the camera are switched off while a site world is loaded (see
+        /// <see cref="SceneFlow"/>), so a sky-only backdrop cannot double the world's
+        /// sun or draw over its camera.
+        /// </summary>
+        private static void BuildBackdrop()
+        {
+            EnvironmentAssets.ApplySkybox();
+
+            var sunObject = new GameObject("Directional Light");
+            Light sun = sunObject.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.intensity = 1.35f;
+            sun.color = new Color(1f, 0.97f, 0.9f);
+            sunObject.transform.rotation = Quaternion.Euler(42f, 140f, 0f);
+
+            var fillObject = new GameObject("Fill Light");
+            Light fill = fillObject.AddComponent<Light>();
+            fill.type = LightType.Directional;
+            fill.intensity = 0.55f;
+            fill.color = new Color(0.72f, 0.82f, 1f);
+            fillObject.transform.rotation = Quaternion.Euler(28f, -70f, 0f);
+
+            var cameraObject = new GameObject("PlayerCamera") { tag = "MainCamera" };
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.Skybox;
+            camera.backgroundColor = new Color(0.55f, 0.68f, 0.82f);
+            camera.fieldOfView = 60f;
+            camera.nearClipPlane = 0.1f;
+            camera.farClipPlane = 4000f;
+            // The MVP's own sky, framed on the part of the HDRI without the sun in
+            // it: the equirect's sun sits around yaw 140, where the sky washes out
+            // to white, and a menu needs a blue backdrop, not a glare.
+            cameraObject.transform.rotation = Quaternion.Euler(-6f, 300f, 0f);
+            cameraObject.AddComponent<AudioListener>();
         }
 
         public static GameObject BuildSiteWorld()

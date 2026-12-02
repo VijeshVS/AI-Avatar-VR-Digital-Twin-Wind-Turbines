@@ -33,8 +33,21 @@ namespace Vrar.Environment
         /// Distance at which density has halved. Small means a tight green core
         /// and a thin horizon; large means an even spread.
         /// </param>
+        /// <param name="siteClear">
+        /// Radius around <paramref name="site"/> that stays bare. The PoC views the
+        /// machine from far enough away that a wide apron still reads as turf; a
+        /// site world stands the operator inside it and needs the grass closer.
+        /// </param>
+        /// <param name="scaleBias">
+        /// Height and width multiplier. The field is authored for a camera a hundred
+        /// metres away and is scaled up with distance so the far ground stays
+        /// covered; an operator standing inside that far field would be knee-deep in
+        /// three-metre blades, so a site world shrinks them.
+        /// </param>
         public static GameObject Build(Material material, int tufts, float reach, float falloff,
-            Vector3 site, Vector3 viewpoint)
+            Vector3 site, Vector3 viewpoint, IGroundQuery ground = null,
+            System.Func<Vector3, bool> keepClear = null, float siteClear = 95f,
+            float scaleBias = 1f)
         {
             var holder = new GameObject("GrassField");
             if (material == null)
@@ -52,7 +65,7 @@ namespace Vrar.Environment
                 : 1.5f;
 
             Populate(vertices, normals, colours, triangles, material, tufts, reach, falloff,
-                bladeHeight, site, viewpoint);
+                bladeHeight, site, viewpoint, ground, keepClear, siteClear, scaleBias);
 
             if (triangles.Count == 0)
             {
@@ -80,8 +93,11 @@ namespace Vrar.Environment
 
         public static void Populate(List<Vector3> vertices, List<Vector3> normals,
             List<Color> colours, List<int> triangles, Material material, int tufts,
-            float reach, float falloff, float bladeHeight, Vector3 site, Vector3 viewpoint)
+            float reach, float falloff, float bladeHeight, Vector3 site, Vector3 viewpoint,
+            IGroundQuery ground = null, System.Func<Vector3, bool> keepClear = null,
+            float siteClear = 95f, float scaleBias = 1f)
         {
+            ground ??= MvpGround.Instance;
             var random = new System.Random(90210);
 
             // Inverse-quadratic radial density, sampled by inverting its CDF.
@@ -101,15 +117,22 @@ namespace Vrar.Environment
                 // Suitability is the terrain's own verdict: grass on gentle,
                 // grassy ground only. This is the same weighting the shader uses
                 // to pick between the grass, rock and dirt maps.
-                TerrainBuilder.WeightsAt(x, z, out float grass, out _, out float dirt);
+                ground.WeightsAt(x, z, out float grass, out _, out float dirt);
                 if (grass < 0.5f || dirt > 0.45f)
                 {
                     continue;
                 }
 
                 // The foundation pad is a machine pad, not a lawn.
-                float fromSite = Mathf.Sqrt(x * x + z * z);
-                if (fromSite < 95f)
+                float fromSite = Mathf.Sqrt((x - site.x) * (x - site.x) + (z - site.z) * (z - site.z));
+                if (fromSite < siteClear)
+                {
+                    continue;
+                }
+
+                // Nothing grows where the caller says the ground is spoken for —
+                // a turbine pad, the road between them, the operator's feet.
+                if (keepClear != null && !keepClear(new Vector3(x, 0f, z)))
                 {
                     continue;
                 }
@@ -122,9 +145,9 @@ namespace Vrar.Environment
                     continue;
                 }
 
-                float y = TerrainBuilder.HeightAt(x, z) - 0.06f;
+                float y = ground.HeightAt(x, z) - 0.06f;
                 float facing = (float)random.NextDouble() * Mathf.PI * 2f;
-                float scale = Mathf.Lerp(0.75f, 1.35f, (float)random.NextDouble());
+                float scale = Mathf.Lerp(0.75f, 1.35f, (float)random.NextDouble()) * scaleBias;
                 float tilt = Mathf.Lerp(0.05f, 0.35f, (float)random.NextDouble());
 
                 // Distant blades are scaled up so the sparse far field still

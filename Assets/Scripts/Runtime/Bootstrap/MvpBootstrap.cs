@@ -77,6 +77,13 @@ namespace Vrar.Bootstrap
                 _rig = TurbineFactory.Build();
             }
 
+            if (_rig != null)
+            {
+                // The PoC streams at the same 4 Hz as the site world; ease the
+                // rotor between frames so the close-up does not stutter.
+                _rig.SmoothRotor = true;
+            }
+
             _hud = gameObject.AddComponent<HudOverlay>();
             _hud.SetRig(_rig);
 

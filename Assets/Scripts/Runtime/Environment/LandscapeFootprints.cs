@@ -37,12 +37,17 @@ namespace Vrar.Environment
 
         private void Awake()
         {
-            ObstacleField.Clear();
-
-            if (_footprints == null)
+            // A scene that was baked in the editor replays its footprints here.
+            // A world built at run time has no serialized data yet — the scatter
+            // passes have just filled the live field, and AddComponent runs Awake
+            // before Capture — so clearing would throw that layout away and leave
+            // the herd solver blind to every tree.
+            if (_footprints == null || _footprints.Length == 0)
             {
                 return;
             }
+
+            ObstacleField.Clear();
 
             for (int i = 0; i < _footprints.Length; i++)
             {

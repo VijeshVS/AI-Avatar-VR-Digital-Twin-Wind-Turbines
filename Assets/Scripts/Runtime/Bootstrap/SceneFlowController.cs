@@ -108,6 +108,11 @@ namespace Vrar.Bootstrap
             SceneManager.SetActiveScene(WorldScene);
             Loading = false;
 
+            // The map keeps its own camera and lights so its first frame is not a
+            // void. While a world is open they must stand down: two suns light the
+            // fleet twice, and two audio listeners is a warning per frame.
+            SetMapRendering(false);
+
             // The controller consumes PendingSite in Awake; make sure the app knows too.
             if (state.CurrentSite == null || state.CurrentSite.id != site.id)
             {
@@ -142,6 +147,38 @@ namespace Vrar.Bootstrap
             if (map.IsValid())
             {
                 SceneManager.SetActiveScene(map);
+                SetMapRendering(true);
+            }
+        }
+
+        /// <summary>
+        /// Stand the map scene's camera and lights down while a site world is on top
+        /// of it, and bring them back when the world unloads.
+        /// </summary>
+        private static void SetMapRendering(bool enabled)
+        {
+            Scene map = SceneManager.GetSceneByName(AppState.SiteSelectScene);
+            if (!map.IsValid())
+            {
+                return;
+            }
+
+            foreach (GameObject root in map.GetRootGameObjects())
+            {
+                foreach (Camera camera in root.GetComponentsInChildren<Camera>(true))
+                {
+                    camera.enabled = enabled;
+                }
+
+                foreach (AudioListener listener in root.GetComponentsInChildren<AudioListener>(true))
+                {
+                    listener.enabled = enabled;
+                }
+
+                foreach (Light light in root.GetComponentsInChildren<Light>(true))
+                {
+                    light.enabled = enabled;
+                }
             }
         }
     }

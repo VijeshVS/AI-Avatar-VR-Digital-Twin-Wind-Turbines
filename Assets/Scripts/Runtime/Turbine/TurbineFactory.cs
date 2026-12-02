@@ -123,6 +123,25 @@ namespace Vrar.Turbine
             Primitive(root.transform, "Tower", PrimitiveType.Cylinder, structure,
                 new Vector3(0f, HubHeight / 2f, 0f), new Vector3(6f, HubHeight / 2f, 6f));
 
+            // The tower is solid. A dedicated proxy with no renderer, so the
+            // avatar host's vibration cannot shake the thing the player is
+            // walking into: the collider stands still while the machine tremors
+            // around it. Sized to the tower mesh — radius 3, full hub height.
+            var towerCollider = new GameObject("TowerCollider");
+            towerCollider.transform.SetParent(root.transform, false);
+            towerCollider.transform.localPosition = new Vector3(0f, HubHeight / 2f, 0f);
+            var towerCapsule = towerCollider.AddComponent<CapsuleCollider>();
+            towerCapsule.direction = 1;
+            towerCapsule.radius = 3f;
+            towerCapsule.height = HubHeight;
+
+            // A capsule's ends are hemispherical, so a centred one is much
+            // narrower than the tower for the first few metres above the ground —
+            // exactly where the operator walks. Drop the centre by the radius so
+            // the straight section reaches the pad; the extra three metres below
+            // it are buried.
+            towerCapsule.center = new Vector3(0f, -towerCapsule.radius, 0f);
+
             // --- nacelle -------------------------------------------------------
             GameObject nacelle = Primitive(
                 root.transform, "Nacelle", PrimitiveType.Cube, structure,
@@ -179,8 +198,15 @@ namespace Vrar.Turbine
                 GameObject blade = Primitive(
                     bladeSet.transform, $"Blade_{i + 1}", PrimitiveType.Cube, structure,
                     Vector3.zero, new Vector3(2.6f, RotorRadius, 0.5f));
-                blade.transform.localPosition = new Vector3(0f, RotorRadius / 2f + 1.5f, 0f);
-                blade.transform.localRotation = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
+
+                // Turn first, then move the offset out along the turned axis. Moving
+                // a blade to the same unturned point and rotating it there pivots
+                // every blade about its own centre, so all three overlap at a single
+                // point and the rotor reads as a six-spoke star rather than a Y.
+                Quaternion sweep = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
+                float rootOffset = RotorRadius / 2f + 1.5f;
+                blade.transform.localRotation = sweep;
+                blade.transform.localPosition = sweep * new Vector3(0f, rootOffset, 0f);
                 blades.Add(blade.transform);
             }
 

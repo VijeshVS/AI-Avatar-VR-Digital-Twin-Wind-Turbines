@@ -65,13 +65,64 @@ namespace Vrar.Tests
         }
 
         [UnityTest]
-        public IEnumerator PrimitivesAreColliderFreeSoTremorDoesNotFightPhysics()
+        public IEnumerator OnlyTheTowerProxyIsSolidSoTremorDoesNotFightPhysics()
         {
             yield return null;
 
-            foreach (Collider collider in _root.GetComponentsInChildren<Collider>())
+            // The machine has to be walkable-into, so the tower carries a solid
+            // proxy. Every other primitive stays collider-free: an avatar host is
+            // moved by its own vibration, and a collider riding that shake would
+            // shove the player around. The proxy has no renderer, so it stands
+            // still while the machine tremors around it.
+            Collider[] colliders = _root.GetComponentsInChildren<Collider>();
+            Assert.That(colliders.Length, Is.EqualTo(1), "the tower is the only solid part of the machine");
+            Assert.That(colliders[0], Is.TypeOf<CapsuleCollider>());
+            Assert.That(colliders[0].GetComponent<Renderer>(), Is.Null,
+                "the solid proxy must not be a rendered primitive, or its own tremor would move it");
+
+            foreach (Renderer renderer in _root.GetComponentsInChildren<Renderer>())
             {
-                Assert.That(collider, Is.Null);
+                Assert.That(renderer.GetComponent<Collider>(), Is.Null,
+                    $"{renderer.name} must not carry a collider, or tremor would fight physics");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TheTowerBlocksACharacterWalkingIntoIt()
+        {
+            yield return null;
+            Physics.SyncTransforms();
+
+            // Walk a capsule straight at the machine from twelve metres out. The
+            // tower's rounded end used to sit above the operator's head, so the
+            // base was not solid at all.
+            var walker = new GameObject("Walker");
+            try
+            {
+                // Position before the controller exists: a CharacterController
+                // registers with physics when it is added, and moving the
+                // transform afterwards without a sync leaves the actor at the
+                // old spot.
+                walker.transform.position = new Vector3(0f, 0.1f, -12f);
+
+                var controller = walker.AddComponent<CharacterController>();
+                controller.radius = 0.4f;
+                controller.height = 1.8f;
+                controller.center = new Vector3(0f, 0.9f, 0f);
+                Physics.SyncTransforms();
+
+                for (int i = 0; i < 150; i++)
+                {
+                    controller.Move(Vector3.forward * 0.1f);
+                    yield return null;
+                }
+
+                Assert.That(walker.transform.position.z, Is.LessThan(-3f),
+                    "the tower must stop the operator at its skin, not let them walk inside it");
+            }
+            finally
+            {
+                Object.DestroyImmediate(walker);
             }
         }
 
@@ -135,6 +186,69 @@ namespace Vrar.Tests
 
             Quaternion expected = Quaternion.Euler(0f, _frames[1].environment.yaw_deg, _frames[1].Signal("rotor_angle_deg"));
             Assert.That(Quaternion.Angle(_rig.Rotor.localRotation, expected), Is.LessThan(0.5f));
+        }
+
+        [UnityTest]
+        public IEnumerator RotorKeepsTurningWithoutFreshTelemetry()
+        {
+            float previousDeltaTime = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+
+            try
+            {
+                Quaternion before = _rig.Rotor.localRotation;
+                for (int i = 0; i < 12; i++)
+                {
+                    yield return null;
+                }
+
+                // The world only streams the selected machine and its neighbours.
+                // A far turbine must still turn its blades, or it reads as broken
+                // until the operator walks into range.
+                Assert.That(Quaternion.Angle(before, _rig.Rotor.localRotation), Is.GreaterThan(1f),
+                    "a turbine with no telemetry must keep turning");
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousDeltaTime;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LiveRotorEasesInsteadOfSnapping()
+        {
+            float previousDeltaTime = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+
+            try
+            {
+                _rig.SmoothRotor = true;
+                _rig.Apply(_frames[1]);
+
+                // Let the rotor dead-reckon away from the frame's phase, the way
+                // it does between two live polls.
+                for (int i = 0; i < 6; i++)
+                {
+                    yield return null;
+                }
+
+                Quaternion before = _rig.Rotor.localRotation;
+                _rig.Apply(_frames[1]);
+
+                float pending = Mathf.Abs(_rig.PendingRotorCorrection);
+                Assert.That(pending, Is.GreaterThan(0.5f),
+                    "a late frame must queue a phase correction");
+                Assert.That(Quaternion.Angle(before, _rig.Rotor.localRotation), Is.LessThan(0.01f),
+                    "the live rotor must not snap back to the frame's azimuth");
+
+                yield return null;
+                Assert.That(Mathf.Abs(_rig.PendingRotorCorrection), Is.LessThan(pending),
+                    "the queued correction must ease out over the following frames");
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousDeltaTime;
+            }
         }
 
         [Test]
