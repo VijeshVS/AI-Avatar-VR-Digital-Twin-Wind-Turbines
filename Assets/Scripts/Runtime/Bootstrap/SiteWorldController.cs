@@ -43,6 +43,7 @@ namespace Vrar.Bootstrap
         private SiteFleetPanel _panel;
         private HudOverlay _hud;
         private TurbineInspection _inspection;
+        private WorldAudio _audio;
         private string _hudTurbineId = string.Empty;
         private Vector2 _terrainCenter;
         private float _terrainExtent;
@@ -69,6 +70,12 @@ namespace Vrar.Bootstrap
 
         /// <summary>The proximity prompt and the MVP-style component view, when built.</summary>
         public TurbineInspection Inspection => _inspection;
+
+        /// <summary>The component readout, so the fleet panel can stay clear of it.</summary>
+        public HudOverlay Hud => _hud;
+
+        /// <summary>The footstep, drone, turbine and herd soundscape, when dressed.</summary>
+        public WorldAudio Audio => _audio;
 
         /// <summary>
         /// Static hand-over for the scene flow: the map picked a site and this
@@ -332,11 +339,23 @@ namespace Vrar.Bootstrap
             int conifers = Mathf.Min(1500, Mathf.RoundToInt(700f * area));
             int boulders = Mathf.Min(600, Mathf.RoundToInt(260f * area));
 
+            // Every machine gets its own belt of trees. The main scatter only
+            // reaches so far from T1, so on a site that runs two kilometres down
+            // the ridge the far machines used to stand on bare ground.
+            var belts = new List<Vector3>(Mathf.Max(0, _turbines.Count - 1));
+            for (int i = 1; i < _turbines.Count; i++)
+            {
+                Vector3 belt = _turbines[i].WorldPosition;
+                belt.y = 0f;
+                belts.Add(belt);
+            }
+
             GameObject props = LandscapeProps.Build(
                 EnvironmentMaterials.ConiferFoliage,
                 EnvironmentMaterials.ConiferBark,
                 EnvironmentMaterials.BoulderRock,
-                anchor, viewpoint, ground, KeepClear, reach, conifers, boulders, 120f);
+                anchor, viewpoint, ground, KeepClear, reach, conifers, boulders, 120f,
+                belts, 150, 620f);
             props.transform.SetParent(_worldRoot, true);
 
             // Grass is centred on the operator, not on the machine. The MVP's field
@@ -356,11 +375,41 @@ namespace Vrar.Bootstrap
             GameObject herds = Livestock.Build(anchor, viewpoint, ground, KeepClear, 0.22f);
             herds.transform.SetParent(_worldRoot, true);
 
+            // The soundscape is built last: it needs the operator, the machines and
+            // the herds, and it synthesises its clips rather than importing them.
+            _audio = gameObject.AddComponent<WorldAudio>();
+            _audio.Bind(_avatar, _turbines);
+
             Dressed = true;
         }
 
-        /// <summary>Ground the landscape must leave alone: a pad under a machine.</summary>
+        /// <summary>
+        /// Ground the landscape must leave alone: a pad under a machine, and
+        /// everything past the edge of the terrain mesh.
+        ///
+        /// The scatterers sample a square around the first turbine, but the
+        /// terrain is a square around the fleet centroid. At a site whose machines
+        /// run kilometres down the ridge those are not the same square, so without
+        /// this check conifers and herds appear in mid-air beyond the mesh.
+        /// </summary>
         private bool KeepClear(Vector3 point)
+        {
+            return IsOnTerrain(point) && IsClearOfMachines(point);
+        }
+
+        /// <summary>
+        /// Whether a point sits inside the generated terrain square, with enough
+        /// margin for the widest prop so a canopy never overhangs the mesh edge.
+        /// </summary>
+        public bool IsOnTerrain(Vector3 point)
+        {
+            const float edgeMargin = 80f;
+            float limit = _terrainExtent - edgeMargin;
+            return Mathf.Abs(point.x - _terrainCenter.x) <= limit &&
+                   Mathf.Abs(point.z - _terrainCenter.y) <= limit;
+        }
+
+        private bool IsClearOfMachines(Vector3 point)
         {
             const float clearance = SiteTerrain.PadRadius + 4f;
             float sqr = clearance * clearance;
@@ -518,12 +567,35 @@ namespace Vrar.Bootstrap
                 {
                     id = ids[i],
                     site_id = site.id,
-                    position = new TurbinePosition { x = (i % 4) * 430f, y = (i / 4) * 430f },
+                    position = FallbackPosition(i, site.terrain_seed),
                     noise_level = 1f
                 });
             }
 
             return turbines.ToArray();
+        }
+
+        /// <summary>
+        /// A deterministic scatter for the offline fallback. The first machine
+        /// keeps the site origin so the spawn stays anchored; the rest walk a
+        /// golden-angle spiral with a little jitter, which keeps them clear of one
+        /// another without the parade-ground grid the fallback used to draw.
+        /// </summary>
+        private static TurbinePosition FallbackPosition(int index, int seed)
+        {
+            if (index == 0)
+            {
+                return new TurbinePosition { x = 0f, y = 0f };
+            }
+
+            var random = new System.Random(seed * 7919 + index * 131);
+            float angle = index * 2.39996323f + (float)random.NextDouble() * 0.8f;
+            float radius = 430f * Mathf.Sqrt(index) + (float)random.NextDouble() * 180f;
+            return new TurbinePosition
+            {
+                x = Mathf.Cos(angle) * radius,
+                y = Mathf.Sin(angle) * radius
+            };
         }
 
         // -- runtime ---------------------------------------------------------
@@ -777,9 +849,11 @@ namespace Vrar.Bootstrap
             var sorted = new List<TurbineView>(turbines);
             sorted.Sort((left, right) =>
             {
-                float riskRight = right.Health;
-                float riskLeft = left.Health;
-                return riskLeft.CompareTo(riskRight);
+                // Ties break on the machine id so a healthy fleet does not
+                // reshuffle between polls: List.Sort is not stable, and rows that
+                // swap places while nothing has changed read as a glitch.
+                int byHealth = left.Health.CompareTo(right.Health);
+                return byHealth != 0 ? byHealth : string.CompareOrdinal(left.Id, right.Id);
             });
 
             return sorted;

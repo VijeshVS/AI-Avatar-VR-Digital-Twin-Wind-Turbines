@@ -122,5 +122,42 @@ namespace Vrar.Tests
                 Object.DestroyImmediate(terrain);
             }
         }
+
+        [Test]
+        public void MinimapTextureShowsTheTerrainRatherThanAFlatPlate()
+        {
+            SiteInfo site = Site(11);
+            Vector2 center = SiteTerrain.Center(site, _turbines);
+            float extent = SiteTerrain.Extent(site, _turbines);
+
+            Texture2D map = SiteMap.Build(site, _turbines, center, extent);
+            try
+            {
+                Assert.That(map.width, Is.GreaterThan(64));
+                Assert.That(map.height, Is.EqualTo(map.width), "the terrain square must stay square");
+
+                Color32[] pixels = map.GetPixels32();
+                Assert.That(pixels.Length, Is.EqualTo(map.width * map.height));
+
+                int varied = 0;
+                for (int i = 1; i < pixels.Length; i++)
+                {
+                    if (pixels[i].r != pixels[0].r ||
+                        pixels[i].g != pixels[0].g ||
+                        pixels[i].b != pixels[0].b)
+                    {
+                        varied++;
+                    }
+                }
+
+                Assert.That(varied, Is.GreaterThan(pixels.Length / 10),
+                    "the map must show ground, canopy and shading, not one flat colour");
+                Assert.That(pixels[0].a, Is.EqualTo(255), "the map must be opaque");
+            }
+            finally
+            {
+                Object.DestroyImmediate(map);
+            }
+        }
     }
 }

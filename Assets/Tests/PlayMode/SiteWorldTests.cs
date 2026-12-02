@@ -120,6 +120,25 @@ namespace Vrar.Tests
         }
 
         [Test]
+        public void TheTerrainBoundsRefuseGroundBeyondTheMesh()
+        {
+            SiteWorldController world = Build(out _);
+            Vector3 center = new Vector3(world.SiteCenter.x, 0f, world.SiteCenter.y);
+
+            Assert.That(world.IsOnTerrain(center), Is.True, "the middle of the site is terrain");
+            Assert.That(world.IsOnTerrain(center + Vector3.right * (world.SiteExtent + 400f)), Is.False,
+                "nothing may be scattered past the mesh edge");
+            Assert.That(world.IsOnTerrain(center + Vector3.right * (world.SiteExtent - 20f)), Is.False,
+                "the edge margin keeps canopies from overhanging the mesh");
+
+            // The prop square is centred on T1 but the terrain on the fleet
+            // centroid. At this site the west half of that square is off the map,
+            // which is exactly where trees used to float in the sky.
+            Assert.That(world.IsOnTerrain(new Vector3(-900f, 0f, 0f)), Is.False,
+                "the scatter area around T1 overhangs the terrain at this site");
+        }
+
+        [Test]
         public void EachRigKnowsItsOwnIdAndItsOwnClient()
         {
             SiteWorldController world = Build(out _);

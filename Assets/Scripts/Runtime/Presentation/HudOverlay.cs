@@ -136,6 +136,9 @@ namespace Vrar.Presentation
             ? Mathf.Max(16f, Screen.width - PanelWidth - 16f)
             : 16f;
 
+        /// <summary>Left edge of the readout, so another panel can sit beside it.</summary>
+        public float PanelLeft => PanelX;
+
         public void SetRig(TurbineRig rig)
         {
             _rig = rig;

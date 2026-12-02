@@ -43,6 +43,15 @@ namespace Vrar.Fleet
             Endpoint = string.IsNullOrEmpty(endpoint) ? Endpoint : (endpoint ?? string.Empty).TrimEnd('/');
             TurbineId = turbineId;
             Rig = rig;
+
+            if (rig != null)
+            {
+                // Live frames arrive four times a second for the selected machine.
+                // Snapping the blades to each frame's phase is what the operator
+                // sees as a stutter in the close-up inspection view; the rig eases
+                // the residual out instead.
+                rig.SmoothRotor = true;
+            }
         }
 
         public string StateUrl()

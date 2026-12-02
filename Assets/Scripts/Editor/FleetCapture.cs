@@ -31,10 +31,11 @@ namespace Vrar.EditorTools
             string target = ReadArgument("-vrar-capture-target") ?? "both";
             string prefix = ReadArgument("-vrar-capture-out") ?? "Artifacts/fleet";
             string siteId = ReadArgument("-vrar-capture-site") ?? "site-a";
-            Capture(target, prefix, siteId);
+            string turbineId = ReadArgument("-vrar-capture-turbine");
+            Capture(target, prefix, siteId, turbineId);
         }
 
-        public static void Capture(string target, string prefix, string siteId)
+        public static void Capture(string target, string prefix, string siteId, string turbineId = null)
         {
             if (!File.Exists(BootScenePath))
             {
@@ -50,6 +51,7 @@ namespace Vrar.EditorTools
             bool mapCaptured = !wantMap;
             bool worldStarted = false;
             bool dropped = false;
+            DateTime riskDeadline = default;
             int mapSettle = 0;
             int worldSettle = 0;
             int attempts = 0;
@@ -150,9 +152,41 @@ namespace Vrar.EditorTools
                         return;
                     }
 
+                    // The list draws dashes until the first risk poll lands, which
+                    // is honest but makes a capture taken half a second after entry
+                    // look like an empty panel. Give the poll its window so the
+                    // artifact shows what the operator actually sees.
+                    if (riskDeadline == default)
+                    {
+                        riskDeadline = DateTime.UtcNow.AddSeconds(3.5);
+                    }
+
+                    if (DateTime.UtcNow < riskDeadline)
+                    {
+                        bool riskReady = true;
+                        foreach (TurbineView view in world.Turbines)
+                        {
+                            if (view.Row == null)
+                            {
+                                riskReady = false;
+                                break;
+                            }
+                        }
+
+                        if (!riskReady)
+                        {
+                            return;
+                        }
+                    }
+
                     // Captured from the spawn the operator actually sees on entry:
                     // teleporting here would replace the establishing shot with a
                     // closer look and make the artifact lie about the first frame.
+                    if (!string.IsNullOrEmpty(turbineId))
+                    {
+                        world.TeleportTo(turbineId);
+                    }
+
                     dropped = true;
                     return;
                 }
