@@ -88,6 +88,12 @@ namespace Vrar.Presentation
         [SerializeField, Min(0.2f)] private float _droneSpan = 2.8f;
 
         /// <summary>
+        /// Hull paint. The atlas is almost white, so multiplying the base colour
+        /// leaves the panel lines readable while the machine reads as orange.
+        /// </summary>
+        [SerializeField] private Color _droneColor = new Color(1f, 0.45f, 0.05f);
+
+        /// <summary>
         /// Height of the hull's centre above the point the controller flies. A
         /// drone hovers: at ankle height the grass swallowed the hull as it moved.
         /// </summary>
@@ -638,6 +644,8 @@ namespace Vrar.Presentation
                 _droneBody = null;
                 return;
             }
+
+            TintDrone(model);
 
             // The file is a spaceship some eleven metres across, in metres. Measure
             // it rather than trusting the nameplate, and scale it to a machine the
@@ -1555,6 +1563,39 @@ namespace Vrar.Presentation
             else
             {
                 DestroyImmediate(collider);
+            }
+        }
+
+        /// <summary>
+        /// Paint the hull while leaving its texture and surface response alone.
+        /// glTFast's URP shader calls the base colour <c>baseColorFactor</c>; the
+        /// built-in one and URP's Lit use <c>_BaseColor</c>.
+        /// </summary>
+        private void TintDrone(GameObject target)
+        {
+            foreach (Renderer renderer in target.GetComponentsInChildren<Renderer>(true))
+            {
+                Material source = renderer.sharedMaterial;
+                if (source == null)
+                {
+                    continue;
+                }
+
+                var material = new Material(source) { name = "DroneHull" };
+                if (material.HasProperty("baseColorFactor"))
+                {
+                    material.SetColor("baseColorFactor", _droneColor);
+                }
+                else if (material.HasProperty("_BaseColor"))
+                {
+                    material.SetColor("_BaseColor", _droneColor);
+                }
+                else if (material.HasProperty("_Color"))
+                {
+                    material.SetColor("_Color", _droneColor);
+                }
+
+                renderer.sharedMaterial = material;
             }
         }
 
