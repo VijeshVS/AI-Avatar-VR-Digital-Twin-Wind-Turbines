@@ -21,6 +21,8 @@ The session owns the clock:
 
 Rules:
 
+- A fresh service starts on `nominal`: every turbine is healthy until a fault
+  programme or injection is applied.
 - Switching scenario **restarts the ramp at `t=0`** unless `reset_t: false`.
 - `t` is clamped to `0–3600`; `speed` to `0.1–100`.
 - `focus: ""` clears the focus.
