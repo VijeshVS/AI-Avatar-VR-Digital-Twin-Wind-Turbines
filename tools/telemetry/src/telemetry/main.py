@@ -23,12 +23,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import queue
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -75,6 +77,21 @@ app = FastAPI(
     version="0.1.0",
     description="Synthetic telemetry and explainable health scoring for the VR digital-twin PoC.",
     lifespan=_lifespan,
+)
+
+# The operator console is hosted separately from the telemetry API. Keep the
+# production frontend explicit, while allowing local development origins to be
+# supplied without changing code (comma-separated in CORS_ORIGINS).
+cors_origins = {
+    "https://final-vrar.vercel.app",
+    *filter(None, (origin.strip() for origin in os.environ.get("CORS_ORIGINS", "").split(","))),
+}
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(cors_origins),
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
