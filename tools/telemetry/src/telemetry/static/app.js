@@ -23,6 +23,8 @@ const state = {
   scrubbing: false,
   loading: false,
   asking: false,
+  answerMode: 'summary',
+  activeTab: 'copilot',
   error: null,
   pendingAsk: null,
   askedOnLoad: false,
@@ -32,12 +34,20 @@ const el = {
   dot: document.getElementById('conn-dot'),
   status: document.getElementById('status'),
   cards: document.getElementById('cards'),
-  detailTitle: document.getElementById('detail-title'),
+  detailTitle: document.getElementById('detail-hint'),
+  detailId: document.getElementById('detail-id'),
+  detailSite: document.getElementById('detail-site'),
+  detailState: document.getElementById('detail-state'),
+  fleetHealth: document.getElementById('fleet-health'),
+  fleetTtf: document.getElementById('fleet-ttf'),
   plant: document.getElementById('plant'),
   sensorBanner: document.getElementById('sensor-banner'),
+  sensorBannerText: document.getElementById('sensor-banner-text'),
   alerts: document.getElementById('alerts'),
+  alertCount: document.getElementById('alert-count'),
   scenarios: document.getElementById('scenarios'),
   play: document.getElementById('play'),
+  restart: document.getElementById('restart'),
   speed: document.getElementById('speed'),
   clock: document.getElementById('clock'),
   scrub: document.getElementById('scrub'),
@@ -68,16 +78,28 @@ const el = {
   mode: document.getElementById('ai-mode'),
   ask: document.getElementById('ai-ask'),
   empty: document.getElementById('ai-empty'),
+  answerPanel: document.getElementById('answer-panel'),
   answer: document.getElementById('ai-answer'),
   meta: document.getElementById('ai-meta'),
   diagnosis: document.getElementById('ai-diagnosis'),
   tools: document.getElementById('ai-tools'),
   steps: document.getElementById('ai-steps'),
   disclaimer: document.getElementById('ai-disclaimer'),
+  tabs: document.getElementById('tabs'),
+  tabPanels: [...document.querySelectorAll('[data-tab-panel]')],
 };
 
 const bandClass = (health) => (health >= HEALTH_OK ? 'ok' : health >= HEALTH_WARN ? 'warn' : 'bad');
-const bandLabel = (value) => (value === 'healthy' ? 'nominal' : value === 'warning' ? 'degraded' : value);
+
+const STATE_LABELS = {
+  healthy: 'Nominal',
+  warning: 'Degraded',
+  critical: 'Critical',
+  failed: 'Failed',
+};
+
+const stateLabel = (value) => STATE_LABELS[value] || String(value || '—').toUpperCase();
+
 const pretty = (id) => String(id || '').replaceAll('_', ' ');
 
 const SIGNAL_LABELS = {
@@ -102,7 +124,34 @@ const SIGNAL_LABELS = {
   main_bearing_vibration: 'main bearing vibration',
 };
 
+// Short labels keep the card subtitle to a single readable line, the way the
+// console prints it beside the component name.
+const SHORT_LABELS = {
+  gearbox_temp_rise_c: 'Oil Temp',
+  gearbox_vibration_mm_s: 'Vib RMS',
+  nacelle_vibration_mm_s: 'Vib RMS',
+  main_bearing_temp: 'Bearing Temp',
+  main_bearing_vibration: 'Vib RMS',
+  generator_winding_temp_c: 'Stator',
+  converter_faults: 'Converter',
+  power_ratio: 'Power',
+  pitch_position_error_deg: 'Pitch Err',
+  pitch_angle_deg: 'Pitch',
+  rotor_imbalance_index: 'Imbalance',
+  wind_speed_ms: 'Wind',
+};
+
+const UNIT_LABELS = { degC: '°C', '0-1': '', count: '' };
+
 const signalLabel = (id) => SIGNAL_LABELS[id] || pretty(id);
+const shortSignal = (id) => SHORT_LABELS[id] || signalLabel(id);
+
+function unitLabel(unit) {
+  if (!unit) return '';
+  const label = unit in UNIT_LABELS ? UNIT_LABELS[unit] : unit;
+  if (!label) return '';
+  return label === '°C' ? label : ` ${label}`;
+}
 
 function scenarioLabel(id) {
   const match = state.scenarios.find((scenario) => scenario.id === id);
@@ -129,6 +178,12 @@ function fmt(value) {
   return Math.abs(number) >= 100 ? number.toFixed(0) : number.toFixed(2);
 }
 
+function fmt1(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '—';
+  return Math.abs(number) >= 100 ? number.toFixed(0) : number.toFixed(1);
+}
+
 function chip(text, className = 'tool') {
   const span = document.createElement('span');
   span.className = `chip ${className}`;
@@ -138,64 +193,79 @@ function chip(text, className = 'tool') {
 
 // -- health cards -----------------------------------------------------------
 
-function predictionLine(prediction) {
-  if (!prediction) return { text: 'Predicted: no history yet', className: 'muted' };
-  if (prediction.ttf_days && prediction.ttf_days.length === 2) {
-    const [lo, hi] = prediction.ttf_days;
-    const range = Math.abs(hi - lo) < 0.05 ? `${fmt(lo)} d` : `${fmt(lo)}–${fmt(hi)} d`;
-    const confidence = prediction.confidence == null
-      ? ''
-      : ` · ${Math.round(Number(prediction.confidence) * 100)}% heuristic confidence`;
-    return { text: `Predicted: ${range} to critical${confidence}`, className: 'warn' };
-  }
-  if (prediction.status === 'event') {
-    return { text: 'Predicted: active event', className: 'bad' };
-  }
-  if (prediction.band === 'critical') {
-    return { text: 'Predicted: at the critical threshold', className: 'bad' };
-  }
-  if (prediction.status === 'insufficient_data') {
-    return { text: 'Predicted: collecting history', className: 'muted' };
-  }
-  return { text: 'Predicted: stable', className: 'ok' };
+function factorText(factor) {
+  if (!factor) return 'all signals within envelope';
+  const value = Number(factor.value);
+  const sign = factor.signal.endsWith('_rise_c') && value > 0 ? '+' : '';
+  return `${shortSignal(factor.signal)} ${sign}${fmt1(value)}${unitLabel(factor.unit)}`;
 }
 
-function cardHtml(component, trend, prediction) {
+function rulText(prediction, trend) {
+  if (prediction && Array.isArray(prediction.ttf_days) && prediction.ttf_days.length === 2) {
+    const [lo, hi] = prediction.ttf_days.map(Number);
+    return `${fmt1(lo)}–${fmt1(hi)} d`;
+  }
+  if (trend && trend.band) {
+    const band = trend.band;
+    if (band === 'stable') return 'stable';
+    if (band === 'critical') return 'at threshold';
+    if (band === 'unknown') return '—';
+    return band;
+  }
+  return '—';
+}
+
+function ttfText(trend) {
+  if (trend && trend.hours_to_critical != null) {
+    const hours = Number(trend.hours_to_critical);
+    return hours <= 0.05 ? 'at threshold' : `${fmt1(hours)} h`;
+  }
+  if (trend && trend.days_to_critical != null) {
+    const days = Number(trend.days_to_critical);
+    return days <= 0.05 ? 'at threshold' : `${fmt1(days)} d`;
+  }
+  if (trend && trend.band === 'critical') return 'at threshold';
+  if (trend && trend.band) return trend.band;
+  return '—';
+}
+
+// The ranking carries both a precise crossing time and the human band. A
+// turbine that is fine for years should read ">30 d", not "2309 d".
+function fleetTtf(row) {
+  const days = row.days_to_critical == null ? null : Number(row.days_to_critical);
+  const band = row.ttf_band;
+  if (days != null && days > 0 && days <= 60) return `${fmt1(days)} d`;
+  if (band === 'critical') return 'at threshold';
+  if (band === 'stable') return 'stable';
+  if (band && band !== 'unknown') return band;
+  if (days != null) return `${fmt1(days)} d`;
+  return '—';
+}
+
+function cardHtml(component, trend, prediction, focusId) {
   const health = Number(component.health);
   const color = bandClass(health);
   const factor = (component.factors || []).find((item) => item.severity > 0);
-  const why = factor
-    ? `${signalLabel(factor.signal)} ${fmt(factor.value)} ${factor.unit || ''} (warn ${fmt(factor.warn)})`
-    : 'all signals within envelope';
-  const predictionText = predictionLine(prediction);
-  const explanation = prediction && prediction.top_contributors && prediction.top_contributors[0]
-    ? prediction.top_contributors[0].text
-    : '';
-
-  let eta = '—';
-  if (trend) {
-    if (trend.band === 'critical') eta = 'at critical threshold';
-    else if (trend.band === 'stable') eta = 'stable';
-    else if (trend.band === 'unknown') eta = 'no history yet';
-    else eta = `≈ ${trend.band} to critical`;
-  }
+  const subtitle = factorText(factor);
+  const focused = component.id === focusId;
 
   return `
-    <article class="card ${color}" data-id="${component.id}" tabindex="0"
+    <article class="card ${color}${focused ? ' focused' : ''}" data-id="${component.id}" tabindex="0"
              role="button" aria-label="Focus ${component.label}">
-      <header>
-        <span class="name">${component.label}</span>
-        <span class="chip ${color}">${bandLabel(component.state)}</span>
+      <header class="card-head">
+        <span class="card-name">${component.label}</span>
+        <span class="chip ${color}">${stateLabel(component.state)}</span>
       </header>
-      <div class="bar"><div class="fill ${color}" style="width:${Math.max(0, Math.min(100, health * 100))}%"></div></div>
-      <div class="numbers">
-        <span class="pct">${Math.round(health * 100)}%</span>
-        <span class="eta">${eta}</span>
+      <div class="card-sub">${subtitle}</div>
+      <div class="card-row">
+        <span class="pct ${color}">${Math.round(health * 100)}%</span>
+        <span class="rul">RUL <strong>${rulText(prediction, trend)}</strong></span>
       </div>
-      <div class="why">${why}</div>
-      <div class="prediction ${predictionText.className}">${predictionText.text}</div>
-      ${explanation ? `<div class="explain">${explanation}</div>` : ''}
-      <div class="explain">Predictor health and projected range</div>
+      <div class="bar"><div class="fill ${color}" style="width:${Math.max(0, Math.min(100, health * 100))}%"></div></div>
+      <div class="card-foot">
+        <span>60-sample trend</span>
+        <span>${focused ? 'Unity Focused' : 'Focus Camera'}</span>
+      </div>
       <canvas id="spark-${component.id}" width="520" height="72"></canvas>
     </article>`;
 }
@@ -214,7 +284,7 @@ function drawSpark(id, prediction) {
   // Envelope bands, so a flat line still reads against the thresholds.
   ctx.setLineDash([4, 6]);
   ctx.lineWidth = 1;
-  for (const [value, color] of [[HEALTH_WARN, 'rgba(255,82,87,0.35)'], [HEALTH_OK, 'rgba(255,176,32,0.25)']]) {
+  for (const [value, color] of [[HEALTH_WARN, 'rgba(180,35,24,0.30)'], [HEALTH_OK, 'rgba(178,106,0,0.24)']]) {
     const y = pad + (1 - value) * (height - pad * 2);
     ctx.strokeStyle = color;
     ctx.beginPath();
@@ -228,8 +298,8 @@ function drawSpark(id, prediction) {
   if (points.length === 0) return;
 
   const color = points[points.length - 1].health >= HEALTH_OK
-    ? '#3ddc84'
-    : points[points.length - 1].health >= HEALTH_WARN ? '#ffb020' : '#ff5257';
+    ? '#1e8e5a'
+    : points[points.length - 1].health >= HEALTH_WARN ? '#b26a00' : '#b42318';
 
   ctx.strokeStyle = color;
   ctx.lineWidth = 2.5;
@@ -257,7 +327,7 @@ function drawSpark(id, prediction) {
     const lateX = width - pad;
     const endY = pad + (1 - 0.45) * (height - pad * 2);
 
-    ctx.fillStyle = 'rgba(255, 82, 87, 0.14)';
+    ctx.fillStyle = 'rgba(180, 35, 24, 0.10)';
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.lineTo(earlyX, endY);
@@ -266,7 +336,7 @@ function drawSpark(id, prediction) {
     ctx.fill();
 
     ctx.setLineDash([5, 6]);
-    ctx.strokeStyle = '#ff5257';
+    ctx.strokeStyle = '#b42318';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(startX, startY);
@@ -284,20 +354,31 @@ function renderSensorFaults(predictions) {
       faults.push(`${pretty(componentId)} · ${signalLabel(signal)}`);
     }
   }
-  el.sensorBanner.hidden = faults.length === 0;
-  el.sensorBanner.textContent = faults.length
-    ? `Suspected sensor fault — ${[...new Set(faults)].join(', ')}. Suspect signals are excluded from health fusion.`
-    : '';
+  const unique = [...new Set(faults)];
+  el.sensorBanner.hidden = unique.length === 0;
+  if (el.sensorBannerText) {
+    // The banner is a summary, not the full list: name the first couple and
+    // count the rest so a noisy scenario cannot push the cards off the screen.
+    const shown = unique.slice(0, 2);
+    const more = unique.length - shown.length;
+    const list = `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+    el.sensorBannerText.textContent = unique.length
+      ? `${list} — suspect signals are excluded from the composite health score.`
+      : '';
+  }
 }
 
 function renderAlerts() {
   if (!el.alerts) return;
+  if (el.alertCount) {
+    el.alertCount.textContent = state.events.length ? `(${state.events.length})` : '';
+  }
   if (!state.events.length) {
     el.alerts.innerHTML = '<span class="hint">No events yet — the predictor is listening.</span>';
     return;
   }
   el.alerts.innerHTML = state.events
-    .slice(0, 8)
+    .slice(0, 12)
     .map((event) => {
       const badge = String(event.status || 'event');
       const time = Number(event.asset_time || 0).toFixed(1);
@@ -355,6 +436,14 @@ function connectEvents() {
   };
 }
 
+function setSpeed(speed) {
+  if (!el.speed) return;
+  el.speed.dataset.value = String(speed);
+  for (const button of el.speed.querySelectorAll('button[data-speed]')) {
+    button.classList.toggle('active', Number(button.dataset.speed) === Number(speed));
+  }
+}
+
 function renderHealth(payload) {
   const { session, frame, prognosis, predictions } = payload;
 
@@ -377,13 +466,27 @@ function renderHealth(payload) {
   }
 
   el.cards.innerHTML = frame.components
-    .map((component) => cardHtml(component, trends.get(component.id), predicted[component.id]))
+    .map((component) => cardHtml(component, trends.get(component.id), predicted[component.id], session.focus))
     .join('');
   for (const component of frame.components) drawSpark(component.id, predicted[component.id]);
 
   renderSensorFaults(predicted);
 
   const worst = frame.components.reduce((a, b) => (a.health <= b.health ? a : b));
+  const worstTrend = trends.get(worst.id);
+  const plantHealth = prognosis && prognosis.plant_health != null
+    ? Number(prognosis.plant_health)
+    : Number(worst.health);
+
+  el.detailId.textContent = frame.turbine_id;
+  el.detailSite.textContent = selectedSiteName();
+  el.detailState.textContent = stateLabel(worst.state);
+  el.detailState.className = `chip ${bandClass(worst.health)}`;
+
+  el.fleetHealth.textContent = `${Math.round(plantHealth * 100)}%`;
+  el.fleetHealth.className = `metric-value ${bandClass(plantHealth)}`;
+  el.fleetTtf.textContent = ttfText(worstTrend);
+
   const critical = frame.components.filter((component) => component.health < HEALTH_WARN).length;
   const watch = frame.components.filter(
     (component) => component.health >= HEALTH_WARN && component.health < HEALTH_OK,
@@ -399,22 +502,23 @@ function renderHealth(payload) {
   el.status.className = 'status';
   el.dot.className = 'dot ok';
   state.error = null;
+
   if (el.detailTitle) {
     el.detailTitle.textContent =
-      `${frame.turbine_id} · ${selectedSiteName()} · click a card to point the twin at it`;
+      `${scenarioLabel(session.scenario)} · click a card to focus the twin`;
   }
 
-  el.play.textContent = session.playing ? 'Pause' : 'Resume';
-  if (document.activeElement !== el.speed) el.speed.value = String(session.speed);
+  el.play.dataset.playing = String(Boolean(session.playing));
+  el.play.setAttribute('aria-label', session.playing ? 'Pause' : 'Resume');
+  setSpeed(session.speed);
+
+  if (el.scenarios && el.scenarios.value !== session.scenario) {
+    el.scenarios.value = session.scenario;
+  }
   if (document.activeElement !== el.scrub) el.scrub.value = String(Math.min(session.t, Number(el.scrub.max)));
-  el.clock.textContent = `t = ${session.t.toFixed(1)} s`;
+  el.clock.textContent = `${session.t.toFixed(1)} s`;
+  if (el.question) el.question.placeholder = `Ask about ${frame.turbine_id} telemetry…`;
 
-  for (const button of el.scenarios.querySelectorAll('button')) {
-    button.classList.toggle('active', button.dataset.scenario === session.scenario);
-  }
-  for (const card of el.cards.querySelectorAll('.card')) {
-    card.classList.toggle('focused', card.dataset.id === session.focus);
-  }
   renderLabSignals(frame);
 }
 
@@ -423,7 +527,7 @@ function renderHealth(payload) {
 function renderSiteFilter() {
   if (!el.fleetSite) return;
   const previous = state.siteId;
-  el.fleetSite.replaceChildren(new Option('All sites', ''));
+  el.fleetSite.replaceChildren(new Option('All Sites', ''));
   for (const site of state.sites) {
     el.fleetSite.append(new Option(`${site.name} (${site.turbine_count})`, site.id));
   }
@@ -481,36 +585,37 @@ function renderFleet(meta) {
   if (!el.fleetRows) return;
   const rows = sortedFleetRows();
   if (el.fleetCount) {
-    const scenario = meta && meta.scenario ? ` · ${scenarioLabel(meta.scenario)}` : '';
-    el.fleetCount.textContent = `${rows.length} turbines${scenario}`;
+    el.fleetCount.textContent = `${rows.length} Turbines`;
   }
 
   if (rows.length === 0) {
-    el.fleetRows.innerHTML =
-      '<tr><td colspan="7" class="hint">No turbines for this filter.</td></tr>';
+    el.fleetRows.innerHTML = '<div class="hint pad">No turbines for this filter.</div>';
     return;
   }
 
   el.fleetRows.innerHTML = rows
     .map((row) => {
       const health = Number(row.health);
+      const color = bandClass(health);
       const worst = row.worst_component;
-      const worstText = worst
-        ? `${worst.label} · ${Math.round(Number(worst.health) * 100)}%`
-        : '—';
+      const worstLabel = worst ? worst.label : '—';
+      const ttf = fleetTtf(row);
       const events = Number(row.event_count || 0);
-      const selected = row.turbine_id === state.turbineId ? ' selected' : '';
+      const selected = row.turbine_id === state.turbineId;
       return `
-        <tr data-turbine-id="${row.turbine_id}" class="${selected.trim()}"
-            tabindex="0" role="button" aria-label="Select ${row.turbine_id}">
-          <td>${row.rank}</td>
-          <td class="turbine-id">${row.turbine_id}</td>
-          <td class="site-name">${row.site_name}</td>
-          <td><span class="chip ${bandClass(health)}">${Math.round(health * 100)}%</span></td>
-          <td>${worstText}</td>
-          <td>${row.ttf_band || '—'}</td>
-          <td class="${events ? 'warn' : 'muted'}">${events ? `${events} active` : '—'}</td>
-        </tr>`;
+        <button type="button" class="fleet-row${selected ? ' selected' : ''}"
+                data-turbine-id="${row.turbine_id}" aria-pressed="${selected}"
+                aria-label="Select ${row.turbine_id}">
+          <span class="fleet-row-top">
+            <span class="fleet-id">${row.turbine_id}</span>
+            <span class="chip ${color}">${stateLabel(row.health_state)}</span>
+            <span class="fleet-health ${color}">${Math.round(health * 100)}%</span>
+          </span>
+          <span class="fleet-row-sub">
+            <span class="fleet-worst">${worstLabel}</span>
+            <span class="fleet-meta">TTF ${ttf} · ${events} ev</span>
+          </span>
+        </button>`;
     })
     .join('');
 }
@@ -776,6 +881,15 @@ function setAsking(busy) {
   for (const button of el.presets.querySelectorAll('button')) button.disabled = busy;
 }
 
+function setAnswerMode(mode) {
+  state.answerMode = mode;
+  if (!el.mode) return;
+  el.mode.dataset.value = mode;
+  for (const button of el.mode.querySelectorAll('button[data-mode]')) {
+    button.classList.toggle('active', button.dataset.mode === mode);
+  }
+}
+
 function renderDiagnosis(diagnosis) {
   const hasDiagnosis = diagnosis && diagnosis.component_id;
   el.diagnosis.hidden = !hasDiagnosis;
@@ -783,7 +897,7 @@ function renderDiagnosis(diagnosis) {
   if (!hasDiagnosis) return;
 
   el.diagnosis.append(
-    chip(`${diagnosis.label} · ${diagnosis.health_pct}% · ${bandLabel(diagnosis.state)}`, bandClass(diagnosis.health)),
+    chip(`${diagnosis.label} · ${diagnosis.health_pct}% · ${stateLabel(diagnosis.state)}`, bandClass(diagnosis.health)),
   );
   if (diagnosis.band && diagnosis.band !== 'unknown') {
     el.diagnosis.append(
@@ -809,7 +923,7 @@ function renderTools(tools) {
 
   const label = document.createElement('span');
   label.className = 'tools-label';
-  label.textContent = 'tools';
+  label.textContent = 'Required tools';
   el.tools.append(label, ...tools.map((tool) => chip(tool, 'tool')));
 }
 
@@ -850,19 +964,37 @@ function renderSteps(procedure) {
 
 function renderAssistant(payload) {
   el.empty.hidden = true;
+  el.answerPanel.hidden = false;
   el.answer.hidden = false;
+  el.answer.classList.remove('bad');
   el.answer.textContent = payload.answer;
 
   el.meta.hidden = false;
   el.meta.replaceChildren();
-  el.meta.append(chip(payload.source === 'llm' ? 'LLM' : 'rules', payload.source === 'llm' ? 'ok' : 'warn'));
 
-  const context = document.createElement('span');
+  const row = document.createElement('div');
+  row.className = 'grounded-row';
+
+  const badge = document.createElement('span');
+  badge.className = 'grounded-badge';
+  const dot = document.createElement('span');
+  dot.className = 'grounded-dot';
+  badge.append(dot, document.createTextNode('Grounded · /api/state'));
+
+  const mode = document.createElement('span');
+  mode.className = 'grounded-mode';
+  mode.textContent = `MODE: ${payload.mode === 'procedure' ? 'REPAIR PLAN' : 'ANSWER'}`;
+
+  row.append(badge, mode);
+
+  const context = document.createElement('div');
+  context.className = 'grounded-context';
   context.textContent =
     `${scenarioLabel(payload.scenario)} · t=${Number(payload.t).toFixed(1)} s` +
     (payload.worst ? ` · worst ${payload.worst.label}` : '') +
-    (payload.detail ? ` · ${payload.detail}` : '');
-  el.meta.append(context);
+    ` · ${payload.source === 'llm' ? 'LLM' : 'rules'}`;
+
+  el.meta.append(row, context);
 
   if (payload.mode === 'procedure' && payload.procedure) {
     renderDiagnosis(payload.diagnosis);
@@ -871,7 +1003,19 @@ function renderAssistant(payload) {
     el.disclaimer.hidden = false;
     el.disclaimer.textContent = payload.disclaimer || '';
   } else {
-    el.diagnosis.hidden = true;
+    // Summary answers still carry the worst component, so the panel shows the
+    // same diagnosis chip the repair plan would.
+    el.diagnosis.replaceChildren();
+    el.diagnosis.hidden = !payload.worst;
+    if (payload.worst) {
+      const health = Number(payload.worst.health);
+      el.diagnosis.append(
+        chip(
+          `${payload.worst.label} · ${Math.round(health * 100)}% · ${stateLabel(payload.worst.state)}`,
+          bandClass(health),
+        ),
+      );
+    }
     el.tools.hidden = true;
     el.steps.hidden = true;
     el.disclaimer.hidden = true;
@@ -892,14 +1036,15 @@ async function ask(mode) {
   if (state.asking) return;
 
   const question = el.question.value.trim() || 'What is wrong with the turbine?';
-  const answerMode = mode || el.mode.value;
+  const answerMode = mode || state.answerMode;
 
   setAsking(true);
   el.empty.hidden = true;
+  el.answerPanel.hidden = false;
+  el.meta.hidden = true;
   el.answer.hidden = false;
   el.answer.classList.remove('bad');
   el.answer.textContent = 'Thinking…';
-  el.meta.hidden = true;
   el.diagnosis.hidden = true;
   el.tools.hidden = true;
   el.steps.hidden = true;
@@ -914,6 +1059,7 @@ async function ask(mode) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     renderAssistant(await response.json());
   } catch (error) {
+    el.answerPanel.hidden = false;
     el.answer.textContent =
       `Copilot unavailable: ${error}. The clock and health cards keep working.`;
     el.answer.classList.add('bad');
@@ -926,8 +1072,24 @@ function maybeAskOnLoad() {
   if (!state.pendingAsk || state.askedOnLoad) return;
   state.askedOnLoad = true;
   el.question.value = state.pendingAsk.question;
-  el.mode.value = state.pendingAsk.mode;
+  setAnswerMode(state.pendingAsk.mode);
   ask(state.pendingAsk.mode);
+}
+
+// -- tabs -------------------------------------------------------------------
+
+function activateTab(name) {
+  state.activeTab = name;
+  if (el.tabs) {
+    for (const button of el.tabs.querySelectorAll('button[data-tab]')) {
+      const active = button.dataset.tab === name;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    }
+  }
+  for (const panel of el.tabPanels) {
+    panel.hidden = panel.dataset.tabPanel !== name;
+  }
 }
 
 // -- polling and commands ---------------------------------------------------
@@ -979,10 +1141,12 @@ async function loadScenarios() {
     const payload = await response.json();
     state.scenarios = payload.scenarios || [];
     el.scenarios.innerHTML = state.scenarios
-      .map((scenario) => `<button data-scenario="${scenario.id}">${scenario.label}</button>`)
+      .map((scenario) => `<option value="${scenario.id}">${scenario.label}</option>`)
       .join('');
+    const current = state.data && state.data.session ? state.data.session.scenario : null;
+    if (current) el.scenarios.value = current;
   } catch (error) {
-    el.scenarios.innerHTML = '<span class="hint">scenario catalogue unavailable</span>';
+    el.scenarios.innerHTML = '<option value="">scenario catalogue unavailable</option>';
   }
 }
 
@@ -993,21 +1157,36 @@ el.play.addEventListener('click', () => {
   command({ playing: !state.data.session.playing });
 });
 
-el.speed.addEventListener('change', () => command({ speed: Number(el.speed.value) }));
+if (el.restart) {
+  el.restart.addEventListener('click', () => command({ t: 0, playing: true }));
+}
+
+if (el.speed) {
+  el.speed.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-speed]');
+    if (button) command({ speed: Number(button.dataset.speed) });
+  });
+}
 
 el.scrub.addEventListener('pointerdown', () => { state.scrubbing = true; });
 el.scrub.addEventListener('input', () => {
-  el.clock.textContent = `t = ${Number(el.scrub.value).toFixed(1)} s`;
+  el.clock.textContent = `${Number(el.scrub.value).toFixed(1)} s`;
 });
 el.scrub.addEventListener('change', () => {
   state.scrubbing = false;
   command({ t: Number(el.scrub.value) });
 });
 
-el.scenarios.addEventListener('click', (event) => {
-  const button = event.target.closest('button[data-scenario]');
-  if (button) command({ scenario: button.dataset.scenario, reset_t: true });
+el.scenarios.addEventListener('change', () => {
+  command({ scenario: el.scenarios.value, reset_t: true });
 });
+
+if (el.tabs) {
+  el.tabs.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-tab]');
+    if (button) activateTab(button.dataset.tab);
+  });
+}
 
 el.cards.addEventListener('click', (event) => {
   const card = event.target.closest('.card[data-id]');
@@ -1025,7 +1204,7 @@ el.cards.addEventListener('keydown', (event) => {
 
 if (el.fleetRows) {
   const selectFleetRow = (target) => {
-    const row = target.closest('tr[data-turbine-id]');
+    const row = target.closest('[data-turbine-id]');
     if (row) setTurbine(row.dataset.turbineId);
   };
   el.fleetRows.addEventListener('click', (event) => selectFleetRow(event.target));
@@ -1062,9 +1241,16 @@ el.presets.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-question]');
   if (!button) return;
   el.question.value = button.dataset.question;
-  el.mode.value = button.dataset.mode;
+  setAnswerMode(button.dataset.mode);
   ask(button.dataset.mode);
 });
+
+if (el.mode) {
+  el.mode.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mode]');
+    if (button) setAnswerMode(button.dataset.mode);
+  });
+}
 
 el.ask.addEventListener('click', () => ask());
 
@@ -1161,7 +1347,7 @@ if (el.labReset) {
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       state.history.clear();
-    await loadEventLog();
+      await loadEventLog();
       await loadInjections();
       await load();
     } catch (error) {
@@ -1203,7 +1389,7 @@ if (el.labLoadBtn && el.labLoadFile) {
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       state.history.clear();
-    await loadEventLog();
+      await loadEventLog();
       await loadInjections();
       await load();
     } catch (error) {
@@ -1224,6 +1410,10 @@ const askParam = new URLSearchParams(location.search).get('ask');
 if (askParam) {
   state.pendingAsk = presets[askParam] || { question: askParam, mode: 'summary' };
 }
+
+activateTab(state.activeTab);
+setAnswerMode(state.answerMode);
+setSpeed(1);
 
 async function boot() {
   loadScenarios();
