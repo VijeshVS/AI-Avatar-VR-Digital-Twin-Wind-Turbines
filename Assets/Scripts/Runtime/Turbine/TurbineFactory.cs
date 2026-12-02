@@ -123,6 +123,25 @@ namespace Vrar.Turbine
             Primitive(root.transform, "Tower", PrimitiveType.Cylinder, structure,
                 new Vector3(0f, HubHeight / 2f, 0f), new Vector3(6f, HubHeight / 2f, 6f));
 
+            // The tower is solid. A dedicated proxy with no renderer, so the
+            // avatar host's vibration cannot shake the thing the player is
+            // walking into: the collider stands still while the machine tremors
+            // around it. Sized to the tower mesh — radius 3, full hub height.
+            var towerCollider = new GameObject("TowerCollider");
+            towerCollider.transform.SetParent(root.transform, false);
+            towerCollider.transform.localPosition = new Vector3(0f, HubHeight / 2f, 0f);
+            var towerCapsule = towerCollider.AddComponent<CapsuleCollider>();
+            towerCapsule.direction = 1;
+            towerCapsule.radius = 3f;
+            towerCapsule.height = HubHeight;
+
+            // A capsule's ends are hemispherical, so a centred one is much
+            // narrower than the tower for the first few metres above the ground —
+            // exactly where the operator walks. Drop the centre by the radius so
+            // the straight section reaches the pad; the extra three metres below
+            // it are buried.
+            towerCapsule.center = new Vector3(0f, -towerCapsule.radius, 0f);
+
             // --- nacelle -------------------------------------------------------
             GameObject nacelle = Primitive(
                 root.transform, "Nacelle", PrimitiveType.Cube, structure,

@@ -32,6 +32,13 @@ namespace Vrar.Environment
             public readonly List<CombineInstance> Primary = new List<CombineInstance>();
             public readonly List<CombineInstance> Secondary = new List<CombineInstance>();
 
+            /// <summary>
+            /// Collision-only parts: the trunk of a tree, the body of a boulder.
+            /// Kept apart from the rendered batches because a collider needs no
+            /// material and can use a cheaper proxy mesh than the silhouette.
+            /// </summary>
+            public readonly List<CombineInstance> Solid = new List<CombineInstance>();
+
             public void Add(PrimitiveType type, Matrix4x4 matrix, bool secondary = false)
             {
                 Mesh mesh = GetMesh(type);
@@ -48,6 +55,23 @@ namespace Vrar.Environment
                 };
 
                 (secondary ? Secondary : Primary).Add(instance);
+            }
+
+            /// <summary>Add a part that exists only to be walked into.</summary>
+            public void AddSolid(PrimitiveType type, Matrix4x4 matrix)
+            {
+                Mesh mesh = GetMesh(type);
+                if (mesh == null)
+                {
+                    return;
+                }
+
+                Solid.Add(new CombineInstance
+                {
+                    mesh = mesh,
+                    transform = matrix,
+                    subMeshIndex = 0
+                });
             }
         }
 
@@ -87,7 +111,8 @@ namespace Vrar.Environment
         public static GameObject Build(Material foliage, Material bark, Material rock,
             Vector3 site, Vector3 viewpoint, IGroundQuery ground = null,
             System.Func<Vector3, bool> keepClear = null, float extent = PropExtent,
-            int conifers = ConiferCount, int boulders = BoulderCount, float clearance = 240f)
+            int conifers = ConiferCount, int boulders = BoulderCount, float clearance = 240f,
+            IReadOnlyList<Vector3> belts = null, int beltTrees = 0, float beltExtent = 620f)
         {
             var holder = new GameObject("Landscape");
             ground ??= MvpGround.Instance;
@@ -96,10 +121,27 @@ namespace Vrar.Environment
             // where the conifers went and cannot bury one in a rock.
             ObstacleField.Clear();
 
+            var foliageBatches = new Batches();
+            var rockBatches = new Batches();
+
             if (foliage != null || bark != null)
             {
-                Scatter(holder.transform, foliage, bark, conifers, BuildConifer, WantsTree, clearance,
+                Scatter(foliageBatches, conifers, BuildConifer, WantsTree, clearance,
                     site, viewpoint, ground, keepClear, extent, ConiferFootprint, (int)Seed);
+
+                // A site is kilometres long and the main scatter is centred on the
+                // machine the operator lands beside. Without these belts the far
+                // machines stand in bare ground because no tree was ever sampled
+                // within a kilometre of them.
+                if (belts != null && beltTrees > 0)
+                {
+                    for (int i = 0; i < belts.Count; i++)
+                    {
+                        Scatter(foliageBatches, beltTrees, BuildConifer, WantsTree, clearance,
+                            belts[i], viewpoint, ground, keepClear, beltExtent, ConiferFootprint,
+                            (int)Seed + 97 + i * 53);
+                    }
+                }
             }
 
             if (rock != null)
@@ -107,10 +149,25 @@ namespace Vrar.Environment
                 // A different seed per pass. Sharing one made every pass draw the
                 // same candidate sequence, so boulders were only ever tested at
                 // positions the conifers had already tried.
-                Scatter(holder.transform, rock, null, boulders, BuildBoulder, WantsBoulder,
+                Scatter(rockBatches, boulders, BuildBoulder, WantsBoulder,
                     clearance * 0.8f, site, viewpoint, ground, keepClear, extent,
                     BoulderFootprint, (int)Seed + 1);
             }
+
+            Emit(holder.transform, foliage, foliageBatches.Primary, "foliage");
+            if (bark != null)
+            {
+                Emit(holder.transform, bark, foliageBatches.Secondary, "bark");
+            }
+
+            Emit(holder.transform, rock, rockBatches.Primary, "boulder");
+
+            // Trees and boulders are solid. The collision mesh is separate from
+            // the rendered one: it is one static MeshCollider per prop type, made
+            // of cheap trunk/box proxies, so a thousand props cost two colliders
+            // rather than a thousand GameObjects.
+            EmitSolid(holder.transform, foliageBatches.Solid, "trunk_colliders");
+            EmitSolid(holder.transform, rockBatches.Solid, "boulder_colliders");
 
             var footprints = holder.AddComponent<LandscapeFootprints>();
             footprints.Capture();
@@ -131,13 +188,12 @@ namespace Vrar.Environment
         /// Rejection-sample positions, then emit combined meshes. One draw call
         /// per material per prop type rather than one per prop.
         /// </summary>
-        private static void Scatter(Transform parent, Material primary, Material secondary, int count,
+        private static void Scatter(Batches batches, int count,
             ShapeBuilder shape, System.Func<float, float, float, bool> wants, float siteClear,
             Vector3 site, Vector3 viewpoint, IGroundQuery ground,
             System.Func<Vector3, bool> keepClear, float extent,
             System.Func<float, float> footprint, int seed)
         {
-            var batches = new Batches();
             var random = new System.Random(seed);
             var nearby = new List<int>(16);
 
@@ -220,12 +276,6 @@ namespace Vrar.Environment
                     break;
                 }
             }
-
-            Emit(parent, primary, batches.Primary, "foliage");
-            if (secondary != null)
-            {
-                Emit(parent, secondary, batches.Secondary, "bark");
-            }
         }
 
         private static void Emit(Transform parent, Material material, List<CombineInstance> parts, string suffix)
@@ -235,7 +285,37 @@ namespace Vrar.Environment
                 return;
             }
 
-            var combined = new Mesh { name = material.name + "_" + suffix };
+            Mesh combined = Combine(parts, material.name + "_" + suffix);
+
+            var go = new GameObject(material.name + "_" + suffix);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = combined;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
+        /// <summary>
+        /// Emit one static collider from the collision-only parts. No renderer: the
+        /// player walks into the trunk or boulder, not into a second copy of it.
+        /// </summary>
+        private static void EmitSolid(Transform parent, List<CombineInstance> parts, string name)
+        {
+            if (parts.Count == 0)
+            {
+                return;
+            }
+
+            Mesh combined = Combine(parts, name);
+
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = combined;
+            go.AddComponent<MeshCollider>().sharedMesh = combined;
+        }
+
+        /// <summary>Merge parts into one mesh, wide enough for the whole batch.</summary>
+        private static Mesh Combine(List<CombineInstance> parts, string name)
+        {
+            var combined = new Mesh { name = name };
 
             // Wide enough for the whole treeline in one index format. CombineMeshes
             // merges into the target mesh's format, and a fresh Mesh defaults to
@@ -252,11 +332,7 @@ namespace Vrar.Environment
             combined.indexFormat = vertices > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             combined.CombineMeshes(parts.ToArray(), true, true);
             combined.RecalculateBounds();
-
-            var go = new GameObject(material.name + "_" + suffix);
-            go.transform.SetParent(parent, false);
-            go.AddComponent<MeshFilter>().sharedMesh = combined;
-            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            return combined;
         }
 
         private static bool WantsTree(float grass, float rockWeight, float slope)
@@ -274,9 +350,16 @@ namespace Vrar.Environment
         {
             var matrix = Matrix4x4.TRS(position, Quaternion.Euler(0f, rotation, 0f), Vector3.one * scale);
 
-            batches.Add(PrimitiveType.Cylinder, matrix *
-                Matrix4x4.TRS(new Vector3(0f, 4.5f, 0f), Quaternion.identity, new Vector3(0.7f, 4.5f, 0.7f)),
-                secondary: true);
+            Matrix4x4 trunk = matrix *
+                Matrix4x4.TRS(new Vector3(0f, 4.5f, 0f), Quaternion.identity, new Vector3(0.7f, 4.5f, 0.7f));
+            batches.Add(PrimitiveType.Cylinder, trunk, secondary: true);
+
+            // The trunk is the only part at operator height; the canopy starts
+            // nine metres up, so a player walks under the branches and into the
+            // trunk. A box the size of the drawn trunk is a good enough solid:
+            // a dozen triangles instead of the cylinder's eighty-odd, which
+            // matters when a site bakes thousands of them into one mesh.
+            batches.AddSolid(PrimitiveType.Cube, trunk);
 
             batches.Add(PrimitiveType.Cylinder, matrix *
                 Matrix4x4.TRS(new Vector3(0f, 11f, 0f), Quaternion.identity, new Vector3(9f, 4.5f, 9f)));
@@ -294,8 +377,14 @@ namespace Vrar.Environment
                 Quaternion.Euler(rotation * 0.13f % 40f - 20f, rotation, rotation * 0.07f % 30f - 15f),
                 new Vector3(scale, scale * 0.72f, scale * 1.15f));
 
-            batches.Add(PrimitiveType.Sphere, matrix *
-                Matrix4x4.TRS(new Vector3(0f, 0.35f * scale, 0f), Quaternion.identity, Vector3.one));
+            Matrix4x4 body = matrix *
+                Matrix4x4.TRS(new Vector3(0f, 0.35f * scale, 0f), Quaternion.identity, Vector3.one);
+            batches.Add(PrimitiveType.Sphere, body);
+
+            // A box the size of the sphere's bounds: the boulder is squat and
+            // rounded, and a box is a far cheaper collider than 500-vertex sphere
+            // triangles for something the player only has to bump into.
+            batches.AddSolid(PrimitiveType.Cube, body);
         }
 
         private static readonly Dictionary<PrimitiveType, Mesh> MeshCache = new Dictionary<PrimitiveType, Mesh>();

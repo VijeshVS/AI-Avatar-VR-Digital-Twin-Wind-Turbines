@@ -102,6 +102,23 @@ namespace Vrar.Environment
             animal._footprint = FootprintRadius * scale;
             animal.Ground = ground ?? MvpGround.Instance;
             animal.BuildBody(bodyColour);
+
+            // Solid to the operator: without this the player walks straight
+            // through a cow. The capsule follows the body — long along the
+            // animal's facing axis, tall enough to stop a walk-through at the
+            // flank — and the kinematic body tells physics this collider moves
+            // with the herd instead of rebuilding the static broadphase every
+            // frame.
+            var capsule = holder.AddComponent<CapsuleCollider>();
+            capsule.direction = 2;
+            capsule.radius = 0.45f;
+            capsule.height = 1.6f;
+            capsule.center = new Vector3(0f, 0.55f, 0f);
+
+            var body = holder.AddComponent<Rigidbody>();
+            body.isKinematic = true;
+            body.useGravity = false;
+
             animal.ResetWander(seed);
             return animal;
         }

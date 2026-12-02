@@ -118,5 +118,163 @@ namespace Vrar.Tests
             float reach = a.Footprint + otherRadius;
             return (reach - offset.magnitude) / reach;
         }
+
+        /// <summary>
+        /// The operator used to walk straight through the herd. Each animal now
+        /// carries a capsule and a kinematic body, so the character controller
+        /// stops at the flank.
+        /// </summary>
+        [Test]
+        public void EveryAnimalCarriesASolidCapsule()
+        {
+            var root = new GameObject("AnimalProbe");
+            try
+            {
+                Animal animal = Animal.Spawn(root.transform, Vector3.zero, 1f,
+                    Color.white, 1f, 7, Vector3.zero, 10f, new FlatMixedGround());
+
+                CapsuleCollider capsule = animal.GetComponent<CapsuleCollider>();
+                Assert.That(capsule, Is.Not.Null, "the operator must not walk through the herd");
+                Assert.That(capsule.radius, Is.GreaterThan(0.2f), "a collider narrower than the body is a pass-through");
+                Assert.That(capsule.height, Is.GreaterThan(1f), "the capsule must cover the body, not just the hooves");
+
+                Rigidbody body = animal.GetComponent<Rigidbody>();
+                Assert.That(body, Is.Not.Null,
+                    "a moving collider without a body is treated as static and rebuilds the broadphase");
+                Assert.That(body.isKinematic, Is.True, "the herd walks itself; physics must not push it around");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// Conifers and boulders used to be render-only. Their collision is now
+        /// baked into one static MeshCollider per prop type, with no renderer on
+        /// the proxy so the solid copy is never drawn.
+        /// </summary>
+        [Test]
+        public void TreesAndBouldersAreSolidToTheOperator()
+        {
+            GameObject landscape = null;
+            try
+            {
+                landscape = LandscapeProps.Build(
+                    EnvironmentMaterials.ConiferFoliage,
+                    EnvironmentMaterials.ConiferBark,
+                    EnvironmentMaterials.BoulderRock,
+                    Vector3.zero,
+                    new Vector3(1000f, 0f, 1000f),
+                    new FlatMixedGround(),
+                    extent: 400f,
+                    conifers: 40,
+                    boulders: 20,
+                    clearance: 5f);
+
+                MeshCollider[] solids = landscape.GetComponentsInChildren<MeshCollider>();
+                Assert.That(solids.Length, Is.EqualTo(2),
+                    "trunks and boulders each need one static collider");
+
+                foreach (MeshCollider solid in solids)
+                {
+                    Assert.That(solid.sharedMesh, Is.Not.Null);
+                    Assert.That(solid.sharedMesh.vertexCount, Is.GreaterThan(0));
+                    Assert.That(solid.GetComponent<MeshRenderer>(), Is.Null,
+                        "the collision proxy must not be drawn as a second copy of the prop");
+                }
+            }
+            finally
+            {
+                if (landscape != null)
+                {
+                    Object.DestroyImmediate(landscape);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The operator used to walk straight through the treeline. The combined
+        /// trunk collider is invisible, so this walks a capsule into a real trunk
+        /// and checks it stops.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator ATrunkBlocksACharacterWalkingIntoIt()
+        {
+            GameObject landscape = null;
+            var walker = new GameObject("Walker");
+            try
+            {
+                landscape = LandscapeProps.Build(
+                    EnvironmentMaterials.ConiferFoliage,
+                    EnvironmentMaterials.ConiferBark,
+                    EnvironmentMaterials.BoulderRock,
+                    Vector3.zero,
+                    new Vector3(1000f, 0f, 1000f),
+                    new FlatMixedGround(),
+                    extent: 400f,
+                    conifers: 40,
+                    boulders: 20,
+                    clearance: 5f);
+
+                Physics.SyncTransforms();
+
+                Assert.That(ObstacleField.Count, Is.GreaterThan(0),
+                    "the scatter must plant something to collide with");
+
+                Vector3 trunk = ObstacleField.Position(0);
+                Vector3 baseOfTrunk = new Vector3(trunk.x, 1f, trunk.z);
+                Assert.That(Physics.OverlapSphere(baseOfTrunk, 0.2f).Length, Is.GreaterThan(0),
+                    "there must be a collider where a trunk stands");
+
+                // Approach the trunk from five metres away. Position the walker
+                // before the controller registers with physics, or its actor
+                // stays at the origin.
+                walker.transform.position = new Vector3(trunk.x, 0.1f, trunk.z - 5f);
+
+                var controller = walker.AddComponent<CharacterController>();
+                controller.radius = 0.4f;
+                controller.height = 1.8f;
+                controller.center = new Vector3(0f, 0.9f, 0f);
+                Physics.SyncTransforms();
+
+                for (int i = 0; i < 150; i++)
+                {
+                    controller.Move(Vector3.forward * 0.1f);
+                    yield return null;
+                }
+
+                Vector3 flat = walker.transform.position - trunk;
+                flat.y = 0f;
+                Assert.That(flat.magnitude, Is.GreaterThan(0.5f),
+                    "the trunk must stop the operator instead of letting them walk through the tree");
+            }
+            finally
+            {
+                Object.DestroyImmediate(walker);
+                if (landscape != null)
+                {
+                    Object.DestroyImmediate(landscape);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Flat ground that is both grassed and rocky, so the scatter accepts
+        /// conifers and boulders alike; placement then depends only on spacing.
+        /// </summary>
+        private sealed class FlatMixedGround : IGroundQuery
+        {
+            public float HeightAt(float x, float z) => 0f;
+
+            public float SlopeAt(float x, float z) => 0f;
+
+            public void WeightsAt(float x, float z, out float grass, out float rock, out float dirt)
+            {
+                grass = 1f;
+                rock = 0.5f;
+                dirt = 0f;
+            }
+        }
     }
 }

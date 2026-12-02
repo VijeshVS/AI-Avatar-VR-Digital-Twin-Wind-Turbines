@@ -6,11 +6,13 @@ namespace Vrar.Environment
     /// <summary>
     /// Where the planted props are, as solid discs.
     ///
-    /// Conifers and boulders are baked into a handful of combined meshes and have
-    /// no GameObjects and no colliders at runtime, so this grid is the only
-    /// representation of where they stand. It serves two callers: the scatter
-    /// passes, which reject a candidate that would grow inside another prop, and
-    /// the herd solver, which pushes livestock out of trees they walk into.
+    /// Conifers and boulders are baked into a handful of combined meshes. Their
+    /// collision is baked alongside them into one static MeshCollider per prop
+    /// type, so physics knows the shape but nothing here does; this grid is the
+    /// cheap, exact map of where each footprint stands. It serves two callers:
+    /// the scatter passes, which reject a candidate that would grow inside
+    /// another prop, and the herd solver, which pushes livestock out of trees
+    /// they walk into.
     ///
     /// Cells are deliberately wider than the widest footprint, which lets a
     /// footprint be stored in exactly one cell and a query walk a cell range
