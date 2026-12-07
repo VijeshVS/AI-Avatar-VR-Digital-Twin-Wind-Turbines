@@ -19,10 +19,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .. import health as rule_health
 from ..models import Sample
 from . import baseline as bl
 from .config import FLATLINE_WINDOW, STEP_SETTLE_H
-from .events import EventStore, ResidualBuffer, check_hard_faults
+from .events import (
+    EventStore,
+    ResidualBuffer,
+    check_hard_faults,
+    check_health_alarms,
+)
 from .health import COMPONENT_SIGNAL_WEIGHTS, fuse, state_for, z_to_health
 from .models import ComponentPrognosis
 from .residuals import ResidualState, should_skip
@@ -45,6 +51,21 @@ _COMPONENT_SENSOR_INPUTS = {
     "pitch_system": {"pitch_angle_deg", "pitch_position_error_deg"},
     "blade_set": {"rotor_rpm", "rotor_imbalance_index", "nacelle_vibration_mm_s"},
 }
+
+
+def _alarm_signals(component_id: str) -> set[str]:
+    """Every measured channel that can move this component's health score.
+
+    A health-band alarm is suppressed while any of these is suspect, so a stuck
+    or dead sensor cannot fake a degradation alarm.
+    """
+    signals = {
+        rule.signal for rule in rule_health.COMPONENT_RULES.get(component_id, ())
+    }
+    signals |= set(COMPONENT_SIGNAL_WEIGHTS.get(component_id, {}))
+    signals |= _COMPONENT_SENSOR_INPUTS.get(component_id, set())
+    return signals
+
 
 # Status bands that carry a forecast rather than "stable"/"unknown".
 _FORECAST_BANDS = frozenset({"<8 d", "8-30 d", ">30 d"})
@@ -184,6 +205,20 @@ class PredictorEngine:
 
         # 5. Hard-fault events
         check_hard_faults(measured, sample.asset_time_h, self._events, blocked)
+
+        # 5b. Health-band alarms. The step detector only sees sudden jumps, so a
+        # multi-day ramp would never alert. These read the rule-based health —
+        # the same number the console prints — so a card turning amber or red
+        # always produces a matching alert.
+        rule_components = rule_health.score_sample(sample)
+        alarm_suspect = {
+            component.id
+            for component in rule_components
+            if _alarm_signals(component.id) & blocked
+        }
+        check_health_alarms(
+            rule_components, sample.asset_time_h, self._events, alarm_suspect
+        )
 
         # 6. Step detector per modelled signal
         step_components: set[str] = set()

@@ -159,3 +159,40 @@ def test_export_import_round_trip_and_seek_replay_parity() -> None:
 
     assert after_frame["signals"] == before_frame["signals"]
     assert after_frame["components"] == before_frame["components"]
+
+
+def test_gradual_injection_raises_health_alarms_in_the_event_log() -> None:
+    """Regression: a ramp lowered health but the alert feed stayed silent.
+
+    The 8σ step detector cannot see a slow ramp, so the health-band alarm is
+    what must surface it — for the component that is actually degrading, and
+    only for that component.
+    """
+    client.post("/api/session", json={"scenario": "nominal", "t": 0.0, "playing": False})
+    created = client.post(
+        "/api/inject",
+        json={
+            "type": "gearbox_bearing_wear",
+            "severity": 0.7,
+            "onset_asset_h": 0.0,
+            "progression": {"kind": "ramp", "duration_h": 240},
+        },
+    )
+    assert created.status_code == 200
+
+    # 1 s of scenario time = 8 asset-hours; stream past the 75 % crossing.
+    for step in range(0, 26):
+        client.get("/api/telemetry", params={"t": float(step)})
+
+    events = client.get("/api/events/log", params={"turbine_id": "T1"}).json()["events"]
+    assert events, "a gradual fault must produce alerts"
+    assert "health_warning" in {event["type"] for event in events}
+    assert all(event["component"] == "gearbox" for event in events)
+
+    # The gearbox heat signature must not drag the main bearing down with it.
+    bearing = next(
+        component
+        for component in client.get("/api/telemetry", params={"t": 25.0}).json()["components"]
+        if component["id"] == "main_bearing"
+    )
+    assert bearing["state"] == "healthy"

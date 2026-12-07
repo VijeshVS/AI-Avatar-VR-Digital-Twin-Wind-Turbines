@@ -1,4 +1,4 @@
-"""Step detector and hard-fault event rules.
+"""Step detector, hard-fault rules and health-band alarms.
 
 Events
 ------
@@ -6,16 +6,23 @@ Each event record is a dict:
   {
     event_id:   str   (stable UUID5 hex for this stream event)
     component:  str
-    type:       str   ('step_change' | 'overspeed' | 'power_loss' | 'converter_burst' | 'pitch_seizure')
+    type:       str   ('step_change' | 'overspeed' | 'power_loss' |
+                       'converter_burst' | 'pitch_seizure' |
+                       'health_warning' | 'health_critical')
     severity:   float (0–1)
     asset_time: float (asset hours when first detected)
     message:    str
     evidence:   dict  (signal values that triggered the rule)
-    status:     str   ('shock' | 'imminent' | 'failed')
+    status:     str   ('shock' | 'imminent' | 'failed' | 'warning' | 'critical')
   }
 
 After a step event the caller must restart the component's trend window so the
 sudden slope does not create a spurious days-range forecast.
+
+Health-band alarms exist because the step detector is blind to gradual faults: a
+ramp spread over days never produces the 8σ jump that rule looks for.  They read
+the rule-based health score (the same one the console prints on the cards), so
+what the operator sees and what the alert feed reports cannot disagree.
 """
 from __future__ import annotations
 
@@ -23,9 +30,16 @@ import statistics
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Any, Iterable
 
+from ..health import dominant_reason
 from .config import (
     CONVERTER_FAULT_BURST,
+    HEALTH_ALARM_CLEAR_SAMPLES,
+    HEALTH_ALARM_CRITICAL,
+    HEALTH_ALARM_REARM_CRITICAL,
+    HEALTH_ALARM_REARM_WARN,
+    HEALTH_ALARM_WARN,
     POWER_LOSS_THRESHOLD_KW,
     POWER_LOSS_WIND_MIN_MS,
     ROTOR_OVERSPEED_RATIO,
@@ -276,5 +290,78 @@ def check_hard_faults(
         store.observe_normal("pitch_system", "pitch_seizure")
     else:
         store.observe_active("pitch_system", "pitch_seizure")
+
+    return new_events
+
+
+# ---------------------------------------------------------------------------
+# Health-band alarms (gradual degradation)
+# ---------------------------------------------------------------------------
+
+# (event type, fire below, clear above, status label) — ordered worst first so a
+# component that plunges straight to critical reports the critical band.
+_HEALTH_BANDS: tuple[tuple[str, float, float, str], ...] = (
+    ("health_critical", HEALTH_ALARM_CRITICAL, HEALTH_ALARM_REARM_CRITICAL, "critical"),
+    ("health_warning", HEALTH_ALARM_WARN, HEALTH_ALARM_REARM_WARN, "warning"),
+)
+
+
+def check_health_alarms(
+    components: Iterable[Any],
+    asset_time_h: float,
+    store: EventStore,
+    skip: set[str] | None = None,
+) -> list[dict]:
+    """Fire warning/critical events when a component enters a health band.
+
+    ``components`` are the rule-based ``ComponentHealth`` records for this
+    sample — the exact score the console renders.  ``skip`` holds components
+    whose readings are currently suspect, so a stuck sensor cannot raise a
+    degradation alarm; those alarms are held, not cleared, until the data is
+    trusted again.
+    """
+    skip = skip or set()
+    new_events: list[dict] = []
+
+    for component in components:
+        if component.id in skip:
+            continue
+
+        for type_, threshold, rearm, status in _HEALTH_BANDS:
+            if component.health < threshold:
+                # Keep the band alive: resets the recovery counter.
+                store.observe_active(component.id, type_)
+                event = store.fire(
+                    component=component.id,
+                    type_=type_,
+                    asset_time=asset_time_h,
+                    message=(
+                        f"{component.label} health fell to {component.health * 100:.0f}% — "
+                        f"below the {threshold * 100:.0f}% {status} band "
+                        f"({dominant_reason(component)})."
+                    ),
+                    evidence={
+                        "health": round(component.health, 4),
+                        "threshold": threshold,
+                        "band": status,
+                        "drivers": [
+                            {
+                                "signal": factor.signal,
+                                "value": round(factor.value, 3),
+                                "severity": round(factor.severity, 3),
+                            }
+                            for factor in component.factors
+                        ],
+                    },
+                    status=status,
+                    severity=round(min(1.0, 1.0 - component.health), 3),
+                )
+                if event is not None:
+                    new_events.append(event)
+            elif component.health >= rearm:
+                # Recovered above the hysteresis edge for long enough → resolve.
+                store.observe_normal(
+                    component.id, type_, required=HEALTH_ALARM_CLEAR_SAMPLES
+                )
 
     return new_events

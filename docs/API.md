@@ -218,6 +218,28 @@ It replays chronologically on the 1-asset-hour grid after a seek, scenario
 switch, or injection change. The runtime clock also advances the default
 turbine predictor when no client is polling, so `/api/predictions` stays current.
 
+### Alert types
+
+`/api/events` and `/api/events/log` emit one record per event. Each record is
+deduplicated by `event_id` for as long as the condition stays active.
+
+| `type` | Fires when | `status` |
+| --- | --- | --- |
+| `overspeed` | rotor RPM > 110 % of rated | `imminent` |
+| `power_loss` | near-zero power above cut-in | `failed` |
+| `converter_burst` | converter fault count above the burst threshold | `shock` |
+| `pitch_seizure` | flat pitch feedback while position error moves | `shock` |
+| `step_change` | a channel jumps by 8σ within three samples | `shock` |
+| `health_warning` | component health falls below 0.75 | `warning` |
+| `health_critical` | component health falls below 0.45 | `critical` |
+
+The first five are sudden-event rules. `health_*` are band alarms: they read the
+same rule-based score the console prints on the component cards, so a multi-day
+ramp — which never produces an 8σ jump — still raises an alert. A band clears
+only after health climbs back above 0.80 (warning) or 0.50 (critical) for three
+consecutive asset-hours, and alarms are suppressed while the channels that drive
+that component are flagged as suspect sensors.
+
 ### Baseline commissioning
 
 Baseline coefficients and residual spreads are checked in at

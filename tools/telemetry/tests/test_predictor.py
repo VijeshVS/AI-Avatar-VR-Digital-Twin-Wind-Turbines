@@ -19,6 +19,7 @@ import pytest
 
 from telemetry.injection.models import Injection, Progression, new_injection_id
 from telemetry.models import COMPONENT_IDS, DEFAULT_TURBINE_ID, Sample
+from telemetry import health as rule_health
 from telemetry.predictor import baseline as bl
 from telemetry.predictor.config import (
     EWMA_ALPHA,
@@ -26,7 +27,7 @@ from telemetry.predictor.config import (
     STEP_SETTLE_H,
 )
 from telemetry.predictor.engine import PredictorEngine
-from telemetry.predictor.events import ResidualBuffer
+from telemetry.predictor.events import EventStore, ResidualBuffer, check_health_alarms
 from telemetry.predictor.health import fuse, z_to_health
 from telemetry.predictor.registry import PredictorRegistry
 from telemetry.predictor.residuals import ResidualState, SignalEWMA
@@ -330,7 +331,7 @@ def test_gradual_fault_produces_a_days_range() -> None:
     engine = PredictorEngine(DEFAULT_TURBINE_ID)
 
     prognosis = None
-    for tick in range(130):
+    for tick in range(241):
         prognoses = engine.update(
             sample_at_tick(
                 tick,
@@ -348,7 +349,73 @@ def test_gradual_fault_produces_a_days_range() -> None:
     assert prognosis.band in ("<8 d", "8-30 d", ">30 d")
     assert prognosis.confidence is not None
     assert 0.0 <= prognosis.confidence <= 1.0
-    assert not engine.event_history()
+
+    # A ramp is smooth by construction, so the 8σ step detector stays silent.
+    # The health-band alarm is what makes gradual degradation visible.
+    types = [event["type"] for event in engine.event_history()]
+    assert "health_warning" in types
+    assert "health_critical" in types
+    assert "step_change" not in types
+
+
+def test_health_alarm_is_edge_triggered_and_clears_after_recovery() -> None:
+    """Each band fires once, then clears only after a sustained recovery."""
+    wear = make_injection("gearbox_bearing_wear", severity=1.0, duration_h=120.0)
+    engine = PredictorEngine(DEFAULT_TURBINE_ID)
+
+    for tick in range(240):
+        engine.update(
+            sample_at_tick(
+                tick,
+                "nominal",
+                turbine_id=DEFAULT_TURBINE_ID,
+                injections=[wear],
+            )
+        )
+
+    history = engine.event_history()
+    gearbox_alarms = [e for e in history if e["component"] == "gearbox"]
+    # Warning and critical are separate bands; each fires exactly once.
+    assert [e["type"] for e in gearbox_alarms] == ["health_warning", "health_critical"]
+    assert gearbox_alarms[0]["asset_time"] < gearbox_alarms[1]["asset_time"]
+    assert gearbox_alarms[1]["status"] == "critical"
+    assert {"health", "threshold", "band", "drivers"} <= set(gearbox_alarms[0]["evidence"])
+
+    # The fault is removed: health returns above the re-arm edge and the bands
+    # resolve after the hysteresis window. The abrupt drop in gearbox
+    # temperature is itself rate-guarded, so allow the guard time to clear.
+    for tick in range(240, 300):
+        engine.update(sample_at_tick(tick, "nominal", turbine_id=DEFAULT_TURBINE_ID))
+
+    active = {(e["component"], e["type"]) for e in engine.all_active_events()}
+    assert ("gearbox", "health_warning") not in active
+    assert ("gearbox", "health_critical") not in active
+
+
+def test_gearbox_wear_does_not_alarm_the_main_bearing() -> None:
+    """Regression: gearbox oil heat used to drag the main bearing to critical."""
+    wear = make_injection("gearbox_bearing_wear", severity=1.0, duration_h=240.0)
+    engine = run_engine([wear], ticks=300)
+
+    assert not [
+        event for event in engine.event_history() if event["component"] == "main_bearing"
+    ]
+
+
+def test_health_alarm_skips_components_with_a_suspect_sensor() -> None:
+    """A channel the guard distrusts must not be able to fake a degradation."""
+    measured = dict(sample_at_tick(0, "nominal", turbine_id=DEFAULT_TURBINE_ID).measured)
+    measured["gearbox_temp_rise_c"] = 40.0
+    components = rule_health.score_all(measured)
+    assert next(c for c in components if c.id == "gearbox").health < 0.45
+
+    store = EventStore()
+    assert check_health_alarms(components, 1.0, store, skip={"gearbox"}) == []
+    assert store.history() == []
+
+    # The same health without a suspect channel does alarm.
+    assert check_health_alarms(components, 1.0, store)
+    assert store.history()
 
 
 # ---------------------------------------------------------------------------
