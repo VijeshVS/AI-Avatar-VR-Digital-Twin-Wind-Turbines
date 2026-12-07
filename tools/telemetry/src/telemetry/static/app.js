@@ -381,11 +381,17 @@ function renderAlerts() {
     .slice(0, 12)
     .map((event) => {
       const badge = String(event.status || 'event');
+      const tone =
+        badge === 'failed' || badge === 'critical'
+          ? 'bad'
+          : badge === 'imminent' || badge === 'warning'
+            ? 'warn'
+            : 'tool';
       const time = Number(event.asset_time || 0).toFixed(1);
       return `
         <div class="alert-item">
           <div class="alert-head">
-            <span class="chip ${badge === 'failed' ? 'bad' : badge === 'imminent' ? 'warn' : 'tool'}">${badge}</span>
+            <span class="chip ${tone}">${badge}</span>
             <span class="alert-time">t=${time} h</span>
           </div>
           <div class="alert-body">${event.message || event.type}</div>

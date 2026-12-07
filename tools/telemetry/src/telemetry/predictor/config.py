@@ -37,6 +37,19 @@ TREND_LONG_H: int = 168
 # Consecutive z > Z_WARN samples required before a prognosis is reported.
 PROGNOSIS_GATE_K: int = 12
 
+# ── Health-band alarms (slow degradation) ────────────────────────────────────
+# The step detector only sees sudden jumps, so a multi-day ramp would never
+# alarm.  These bands watch the rule-based health score — the same number the
+# operator sees on the component cards — and fire when it enters the warning or
+# critical band.  A band clears only after the score climbs back above its
+# re-arm edge for HEALTH_ALARM_CLEAR_SAMPLES consecutive samples, so a score
+# hovering on a threshold cannot flap.
+HEALTH_ALARM_WARN: float = HEALTH_WARN
+HEALTH_ALARM_CRITICAL: float = HEALTH_CRITICAL
+HEALTH_ALARM_REARM_WARN: float = 0.80
+HEALTH_ALARM_REARM_CRITICAL: float = 0.50
+HEALTH_ALARM_CLEAR_SAMPLES: int = 3
+
 # TTF critical threshold (health at which we say the component has failed).
 TTF_CRITICAL_HEALTH: float = HEALTH_CRITICAL
 

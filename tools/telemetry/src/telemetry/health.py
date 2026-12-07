@@ -46,12 +46,16 @@ COMPONENT_RULES: dict[str, tuple[Rule, ...]] = {
     ),
     "main_bearing": (
         Rule("nacelle_vibration_mm_s", "mm/s", 2.2, 5.2, 1.0),
-        Rule("gearbox_temp_rise_c", "degC", 6.0, 15.0, 0.45),
         Rule("wind_speed_ms", "m/s", 18.0, 24.0, 0.25),
         # Dedicated main-bearing channels. The built-in scenarios do not raise
         # them yet; Phase 1's bearing-wear injection does.
         Rule("main_bearing_temp", "degC", 70.0, 95.0, 0.8),
         Rule("main_bearing_vibration", "mm/s", 2.2, 5.2, 0.9),
+        # Deliberately *not* scored on ``gearbox_temp_rise_c``: a hot gearbox
+        # used to drag the main bearing to critical even though its own
+        # temperature and vibration were nominal, which made the card cry wolf
+        # on every gearbox fault. A real main-bearing fault shows up on the
+        # dedicated channels above.
     ),
     "gearbox": (
         Rule("gearbox_vibration_mm_s", "mm/s", 3.2, 7.5, 1.0),

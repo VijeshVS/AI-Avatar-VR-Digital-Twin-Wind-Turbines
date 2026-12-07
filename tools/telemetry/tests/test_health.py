@@ -53,11 +53,14 @@ def test_gearbox_fault_is_localised_to_the_gearbox() -> None:
     assert gearbox.factors[0].severity > 0.4
     assert gearbox.factors[0].contribution > 0.4
     # Healthy neighbours stay healthy: the fault must be discriminative.
-    # The main bearing shares the heat signature, so it degrades with the gearbox.
+    # The main bearing sits on the rotor shaft, not inside the gearbox, and is
+    # scored on its own temperature and vibration channels — gearbox oil heat
+    # must not drag it down.
     assert components["blade_set"].health > 0.9
     assert components["pitch_system"].health > 0.9
     assert components["generator"].health > 0.9
-    assert components["main_bearing"].health < gearbox.health + 0.3
+    assert components["main_bearing"].health > 0.9
+    assert components["main_bearing"].state == health.STATE_HEALTHY
 
 
 def test_each_fault_scenario_degrades_its_own_component() -> None:
