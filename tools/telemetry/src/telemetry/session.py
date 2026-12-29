@@ -69,9 +69,11 @@ sim_seconds_for_tick = sim_time_for_tick
 class SessionState:
     """Scenario, clock and the smoothing state used to report health trends."""
 
-    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, now: Callable[[], float] = time.monotonic, *, idle_timeout: float | None = None) -> None:
         self._now = now
         self._updated_at = now()
+        self._last_activity = self._updated_at
+        self._idle_timeout = idle_timeout
 
         self.scenario: str = simulation.default_scenario()
         self.elapsed_s: float = 0.0  # anchor; current time is derived from it
@@ -90,7 +92,7 @@ class SessionState:
 
         # Optional hook so the fleet registry can drop its per-tick caches when
         # the scenario or injection set changes. Set by the service at startup.
-        self.on_reset: Callable[[], None] | None = None
+        self.on_reset: Callable[..., None] | None = None
 
     # -- clock -------------------------------------------------------------
 
@@ -98,7 +100,20 @@ class SessionState:
         """Scenario time now, without mutating the anchor."""
         if not self.playing:
             return self.elapsed_s
-        return self.elapsed_s + max(0.0, self._now() - self._updated_at) * self.speed
+        now = self._now()
+        if self._idle_timeout is not None:
+            now = min(now, self._last_activity + self._idle_timeout)
+        return min(MAX_ELAPSED_S, self.elapsed_s + max(0.0, now - self._updated_at) * self.speed)
+
+    def touch(self) -> None:
+        """Resume the shared clock after an idle period without a time jump."""
+        if self._idle_timeout is None:
+            return
+        now = self._now()
+        if now > self._last_activity + self._idle_timeout:
+            self.elapsed_s = self.current_elapsed()
+            self._updated_at = now
+        self._last_activity = now
 
     def _commit(self) -> None:
         """Fold the time that has passed into the anchor before a change."""
@@ -120,13 +135,13 @@ class SessionState:
 
     # -- scenario and focus -------------------------------------------------
 
-    def clear_health_cache(self) -> None:
+    def clear_health_cache(self, turbine_id: str | None = None) -> None:
         """Reset trend/smoothing history after a scenario or injection change."""
         self.last_elapsed_s = -1.0
         self.previous_health.clear()
         self.smoothed_health.clear()
         if self.on_reset is not None:
-            self.on_reset()
+            self.on_reset(turbine_id)
 
     def select(self, scenario: str, reset_t: bool = True) -> None:
         """Switch the fault programme and, by default, restart its ramp."""
@@ -153,7 +168,7 @@ class SessionState:
         return {
             "scenario": self.scenario,
             "t": round(self.current_elapsed(), 2),
-            "playing": self.playing,
+            "playing": self.playing and self.current_elapsed() < MAX_ELAPSED_S,
             "speed": self.speed,
             "focus": self.focus,
             "focus_seq": self.focus_seq,

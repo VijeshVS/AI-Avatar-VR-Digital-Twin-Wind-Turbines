@@ -25,11 +25,16 @@ import json
 import logging
 import os
 import queue
+import threading
+import time
+from functools import wraps
+from typing import Annotated
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -48,7 +53,7 @@ from .models import (
     TelemetryFrame,
 )
 from .predictor.registry import make_injection_fingerprint
-from .session import SessionState
+from .session import MAX_ELAPSED_S, SessionState
 
 
 async def _predictor_clock() -> None:
@@ -58,7 +63,7 @@ async def _predictor_clock() -> None:
             await asyncio.to_thread(_update_shared_prediction)
         except Exception:
             logging.getLogger(__name__).exception("Predictor clock failed")
-        await asyncio.sleep(simulation.SIM_SECONDS_PER_ASSET_HOUR)
+        await asyncio.sleep(1.0)
 
 
 @asynccontextmanager
@@ -101,6 +106,16 @@ if STATIC_DIR.is_dir():
 # The engine samples once per asset-hour. In simulation time that is 0.125 s,
 # i.e. 8 ticks per simulated second. Declared here for the wire ``tick`` field.
 SAMPLE_RATE_HZ = 1.0 / simulation.SIM_SECONDS_PER_ASSET_HOUR
+ElapsedQuery = Annotated[float, Query(ge=0.0, le=MAX_ELAPSED_S, allow_inf_nan=False)]
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Raw input (e.g. NaN/Infinity) cannot itself be serialized as JSON.
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]}
+        for error in exc.errors()
+    ]})
+
 
 
 class ScenarioSelection(BaseModel):
@@ -131,7 +146,7 @@ class AssistantRequest(BaseModel):
         default="summary", description="summary answers; procedure returns a repair plan"
     )
     t: float | None = Field(
-        default=None, description="Scenario time in seconds; defaults to the latest requested tick"
+        default=None, ge=0, le=MAX_ELAPSED_S, description="Scenario time in seconds; defaults to the latest requested tick"
     )
     scenario: str | None = Field(
         default=None, description="Optional scenario id; defaults to the active one"
@@ -144,7 +159,7 @@ class ProgressionRequest(BaseModel):
     curve: Literal["linear", "exponential"] = "linear"
     steps: int = Field(default=5, ge=2, le=50)
     settle_h: float | None = Field(default=None, ge=0.0)
-    period_h: float | None = Field(default=None, gt=0.0)
+    period_h: float | None = Field(default=None, ge=0.001)
     duty: float = Field(default=0.55, gt=0.0, le=1.0)
 
 
@@ -163,13 +178,29 @@ class ResetInjectionsRequest(BaseModel):
 
 
 class ImportScenarioRequest(BaseModel):
-    schema_version: int = 1
+    schema_version: Literal[1] = 1
     scenario: str | None = None
-    injections: list[dict[str, Any]]
+    injections: list[dict[str, Any]] = Field(max_length=64)
 
 
 fleet_registry = FleetRegistry()
-state = SessionState()
+# A sleeping/abandoned demo must not accumulate hours of replay work.
+state = SessionState(idle_timeout=30.0)
+_session_lock = threading.RLock()
+
+def _serialized(fn):
+    """Keep one coherent session revision through a read or mutation.
+
+    The synchronous API runs in a worker pool; the clock also runs in a
+    worker. Do not let a reset/injection interleave with a snapshot.
+    """
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with _session_lock:
+            state.touch()
+            return fn(*args, **kwargs)
+    return wrapped
+
 # The registry exposes the shared predictor engine; every turbine has its own
 # engine inside it.
 predictor = fleet_registry.predictor
@@ -184,6 +215,11 @@ def _require_turbine(turbine_id: str | None) -> str:
     return target
 
 
+def _validate_legacy_turbine(turbine_id: str) -> None:
+    if not fleet_registry.can_simulate(turbine_id):
+        raise HTTPException(status_code=422, detail="turbine id exceeds legacy simulation capacity")
+
+
 def _require_site(site_id: str) -> str:
     if not fleet_registry.fleet.has_site(site_id):
         raise HTTPException(status_code=404, detail=f"unknown site '{site_id}'")
@@ -192,23 +228,24 @@ def _require_site(site_id: str) -> str:
 
 def _update_shared_prediction() -> None:
     """Feed the shared clock through the same seek-safe measured stream."""
-    turbine_id = fleet_registry.default_turbine_id
-    target = state.scenario
-    active_injections = state.injections.for_turbine(turbine_id)
-    tick = simulation.tick_index_at(state.current_elapsed())
+    with _session_lock:
+        turbine_id = fleet_registry.default_turbine_id
+        target = state.scenario
+        active_injections = state.injections.for_turbine(turbine_id)
+        tick = simulation.tick_index_at(state.current_elapsed())
 
-    def source(index: int) -> Sample:
-        return fleet_registry.sample_at_tick(
-            turbine_id, index, target, active_injections
+        def source(index: int) -> Sample:
+            return fleet_registry.sample_at_tick(
+                turbine_id, index, target, active_injections
+            )
+
+        predictor.update(
+            source(tick),
+            injection_fingerprint=make_injection_fingerprint(
+                [inj.to_dict() for inj in active_injections]
+            ),
+            sample_source=source,
         )
-
-    predictor.update(
-        source(tick),
-        injection_fingerprint=make_injection_fingerprint(
-            [inj.to_dict() for inj in active_injections]
-        ),
-        sample_source=source,
-    )
 
 
 def _sample_for_prognosis(tick_t: float, scenario: str, turbine_id: str) -> Sample:
@@ -232,6 +269,7 @@ def frame_at(
         raise HTTPException(status_code=404, detail=f"unknown scenario '{target}'")
 
     turbine = turbine_id or fleet_registry.default_turbine_id
+    _validate_legacy_turbine(turbine)
     frame = fleet_registry.frame_at(
         turbine,
         elapsed_s,
@@ -252,7 +290,7 @@ def _predictions_for_frame(frame: TelemetryFrame):
 
 
 @app.get("/healthz")
-def healthz() -> dict[str, str]:
+async def healthz() -> dict[str, str]:
     return {"status": "ok", "scenario": state.scenario}
 
 
@@ -299,7 +337,8 @@ def list_site_turbines(site_id: str) -> dict[str, object]:
 
 
 @app.get("/api/fleet/risk")
-def fleet_risk(site: str | None = None, t: float | None = None) -> dict[str, object]:
+@_serialized
+def fleet_risk(site: str | None = None, t: ElapsedQuery | None = None) -> dict[str, object]:
     """All turbines ranked worst-first, optionally filtered to one site.
 
     This endpoint uses the deterministic health trend and the cached predictor
@@ -323,8 +362,9 @@ def fleet_risk(site: str | None = None, t: float | None = None) -> dict[str, obj
 
 
 @app.get("/api/telemetry")
+@_serialized
 def telemetry(
-    t: float | None = None,
+    t: ElapsedQuery | None = None,
     scenario: str | None = None,
     turbine_id: str = DEFAULT_TURBINE_ID,
 ) -> JSONResponse:
@@ -345,9 +385,10 @@ def telemetry(
 
 
 @app.get("/api/turbines/{turbine_id}/telemetry")
+@_serialized
 def turbine_telemetry(
     turbine_id: str,
-    t: float | None = None,
+    t: ElapsedQuery | None = None,
     scenario: str | None = None,
 ) -> JSONResponse:
     """Phase-4 path form of ``/api/telemetry``: the id is in the URL."""
@@ -362,8 +403,9 @@ def turbine_telemetry(
 
 
 @app.get("/api/components")
+@_serialized
 def components(
-    t: float = 0.0,
+    t: ElapsedQuery = 0.0,
     scenario: str | None = None,
     turbine_id: str = DEFAULT_TURBINE_ID,
 ) -> dict[str, object]:
@@ -388,8 +430,9 @@ def components(
 
 
 @app.get("/api/fault")
+@_serialized
 def fault(
-    t: float = 0.0,
+    t: ElapsedQuery = 0.0,
     scenario: str | None = None,
     turbine_id: str = DEFAULT_TURBINE_ID,
 ) -> dict[str, object]:
@@ -415,6 +458,7 @@ def fault(
 
 
 @app.post("/api/scenario/{scenario_id}")
+@_serialized
 def select_scenario(scenario_id: str, selection: ScenarioSelection | None = None) -> dict[str, object]:
     if selection is not None and selection.scenario:
         scenario_id = selection.scenario
@@ -434,20 +478,25 @@ def select_scenario(scenario_id: str, selection: ScenarioSelection | None = None
 
 
 @app.get("/api/session")
+@_serialized
 def get_session() -> dict[str, object]:
     """The shared scenario, clock and focus command every client should follow."""
     return state.snapshot()
 
 
 @app.post("/api/session")
+@_serialized
 def set_session(command: SessionCommand) -> dict[str, object]:
     """Drive the shared clock. Omitted fields are left untouched."""
+    if command.focus and command.focus not in COMPONENT_IDS:
+        raise HTTPException(status_code=404, detail=f"unknown component '{command.focus}'")
     if command.scenario is not None:
         if command.scenario not in simulation.SCENARIOS:
             raise HTTPException(
                 status_code=404, detail=f"unknown scenario '{command.scenario}'"
             )
-        state.select(command.scenario, reset_t=command.reset_t)
+        if command.scenario != state.scenario or command.reset_t:
+            state.select(command.scenario, reset_t=command.reset_t)
 
     if command.t is not None:
         state.seek(command.t)
@@ -456,10 +505,6 @@ def set_session(command: SessionCommand) -> dict[str, object]:
     if command.speed is not None:
         state.set_speed(command.speed)
     if command.focus is not None:
-        if command.focus and command.focus not in COMPONENT_IDS:
-            raise HTTPException(
-                status_code=404, detail=f"unknown component '{command.focus}'"
-            )
         state.set_focus(command.focus)
 
     return state.snapshot()
@@ -472,6 +517,7 @@ def _snapshot_payload(turbine_id: str, *, strict: bool = False) -> dict[str, obj
     the same instant and the same cached tick.
     """
     target = _require_turbine(turbine_id) if strict else (turbine_id or DEFAULT_TURBINE_ID)
+    _validate_legacy_turbine(target)
     elapsed = state.current_elapsed()
     snapshot = fleet_registry.snapshot_at(
         target,
@@ -495,21 +541,24 @@ def _snapshot_payload(turbine_id: str, *, strict: bool = False) -> dict[str, obj
 
 
 @app.get("/api/state")
+@_serialized
 def state_snapshot(turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, object]:
     """Legacy single-turbine snapshot; defaults to the first fleet turbine."""
     return _snapshot_payload(turbine_id)
 
 
 @app.get("/api/turbines/{turbine_id}/state")
+@_serialized
 def turbine_state(turbine_id: str) -> dict[str, object]:
     """Phase-4 path form of ``/api/state`` for one turbine."""
     return _snapshot_payload(turbine_id, strict=True)
 
 
 @app.get("/api/turbines/{turbine_id}/prognosis")
+@_serialized
 def turbine_prognosis(
     turbine_id: str,
-    t: float | None = None,
+    t: ElapsedQuery | None = None,
     scenario: str | None = None,
 ) -> dict[str, object]:
     """Predictor prognoses per component for one turbine."""
@@ -529,8 +578,9 @@ def turbine_prognosis(
 
 
 @app.get("/api/prognosis")
+@_serialized
 def prognosis(
-    t: float | None = None,
+    t: ElapsedQuery | None = None,
     scenario: str | None = None,
     turbine_id: str = DEFAULT_TURBINE_ID,
 ) -> dict[str, object]:
@@ -549,26 +599,30 @@ def prognosis(
 @app.post("/api/assistant")
 def assistant(request: AssistantRequest) -> dict[str, object]:
     """Grounded maintenance copilot: one answer plus whitelisted client actions."""
-    elapsed = request.t
-    if elapsed is None:
-        elapsed = state.current_elapsed()
+    with _session_lock:
+        state.touch()
+        elapsed = request.t
+        if elapsed is None:
+            elapsed = state.current_elapsed()
 
-    frame = frame_at(elapsed, request.scenario)
-    estimate = prognosis_mod.estimate(
-        frame.elapsed_s,
-        frame.scenario,
-        {c.id: c.health for c in frame.components},
-        turbine_id=frame.turbine_id,
-        sample_at_t=_sample_for_prognosis,
-    )
+        frame = frame_at(elapsed, request.scenario)
+        estimate = prognosis_mod.estimate(
+            frame.elapsed_s,
+            frame.scenario,
+            {c.id: c.health for c in frame.components},
+            turbine_id=frame.turbine_id,
+            sample_at_t=_sample_for_prognosis,
+        )
+
+        current = _predictions_for_frame(frame)
 
     if request.mode == "procedure":
         payload = copilot.ask_procedure(
-            request.question, frame, estimate, _predictions_for_frame(frame)
+            request.question, frame, estimate, current
         ).to_dict()
     else:
         payload = copilot.ask(
-            request.question, frame, estimate, _predictions_for_frame(frame)
+            request.question, frame, estimate, current
         ).to_dict()
 
     worst = min(frame.components, key=lambda c: c.health, default=None)
@@ -599,6 +653,7 @@ def inject_catalog() -> dict[str, object]:
 
 
 @app.get("/api/inject")
+@_serialized
 def list_injections(turbine_id: str | None = None) -> dict[str, object]:
     """List active injections (optionally filtered by ``turbine_id``)."""
     return {
@@ -607,10 +662,16 @@ def list_injections(turbine_id: str | None = None) -> dict[str, object]:
 
 
 @app.post("/api/inject")
+@_serialized
 def create_injection(request: InjectionRequest) -> dict[str, object]:
     """Validate and register an injection; resolves 'now' to current asset time."""
     turbine_id = _require_turbine(request.turbine_id)
     now_h = simulation.asset_time_hours(state.current_elapsed())
+    old_fingerprint = make_injection_fingerprint(
+        [inj.to_dict() for inj in state.injections.for_turbine(turbine_id)]
+    )
+    if isinstance(request.onset_asset_h, float) and request.onset_asset_h > simulation.asset_time_hours(MAX_ELAPSED_S):
+        raise HTTPException(status_code=422, detail="injection onset exceeds simulation horizon")
     progression = (
         request.progression.model_dump() if request.progression is not None else None
     )
@@ -624,15 +685,21 @@ def create_injection(request: InjectionRequest) -> dict[str, object]:
             params=request.params,
             turbine_id=turbine_id,
         )
-    except ValueError as exc:
+    except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    state.clear_health_cache()
-    predictor.invalidate(turbine_id)
+    new_fingerprint = make_injection_fingerprint(
+        [item.to_dict() for item in state.injections.for_turbine(turbine_id)]
+    )
+    reused = predictor.extend_stream(
+        turbine_id, state.scenario, old_fingerprint, new_fingerprint, inj.onset_asset_h
+    )
+    fleet_registry.reset(turbine_id, invalidate_predictor=not reused)
     return inj.to_dict()
 
 
 @app.post("/api/inject/reset")
+@_serialized
 def reset_injections(
     request: ResetInjectionsRequest | None = None,
 ) -> dict[str, object]:
@@ -641,12 +708,14 @@ def reset_injections(
     if turbine_id is not None:
         turbine_id = _require_turbine(turbine_id)
     reset_t = request.reset_t if request is not None else False
-    state.injections.clear(turbine_id)
-    predictor.invalidate(turbine_id)
+    removed = state.injections.clear(turbine_id)
     if turbine_id is None:
         state.select("nominal", reset_t=reset_t)
     else:
-        state.clear_health_cache()
+        if removed:
+            state.clear_health_cache(turbine_id)
+        if reset_t:
+            state.seek(0.0)
     return {
         "scenario": state.scenario,
         "injections": [inj.to_dict() for inj in state.injections.list()],
@@ -654,12 +723,14 @@ def reset_injections(
 
 
 @app.get("/api/inject/export")
+@_serialized
 def export_injections() -> dict[str, object]:
     """Export the active scenario and injections as reproducible JSON."""
     return state.injections.export_payload(state.scenario)
 
 
 @app.post("/api/inject/import")
+@_serialized
 def import_injections(request: ImportScenarioRequest) -> dict[str, object]:
     """Validate and load an exported scenario JSON into session state."""
     if request.scenario is not None and request.scenario not in simulation.SCENARIOS:
@@ -667,6 +738,9 @@ def import_injections(request: ImportScenarioRequest) -> dict[str, object]:
             status_code=422, detail=f"unknown scenario '{request.scenario}'"
         )
     for raw in request.injections:
+        onset = raw.get("onset_asset_h")
+        if isinstance(onset, (int, float)) and onset > simulation.asset_time_hours(MAX_ELAPSED_S):
+            raise HTTPException(status_code=422, detail="injection onset exceeds simulation horizon")
         if isinstance(raw, dict) and raw.get("turbine_id") is not None:
             target = _require_turbine(str(raw["turbine_id"]))
             raw["turbine_id"] = target
@@ -680,14 +754,13 @@ def import_injections(request: ImportScenarioRequest) -> dict[str, object]:
             },
             now_asset_h=now_h,
         )
-    except ValueError as exc:
+    except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if request.scenario is not None:
         state.select(request.scenario, reset_t=False)
     else:
         state.clear_health_cache()
-    predictor.invalidate()
     return {
         "scenario": state.scenario,
         "injections": [inj.to_dict() for inj in imported],
@@ -695,14 +768,15 @@ def import_injections(request: ImportScenarioRequest) -> dict[str, object]:
 
 
 @app.delete("/api/inject/{injection_id}")
+@_serialized
 def delete_injection(injection_id: str) -> dict[str, object]:
     """Remove a single active injection by id."""
-    if not state.injections.remove(injection_id):
+    existing = next((item for item in state.injections.list() if item.id == injection_id), None)
+    if existing is None or not state.injections.remove(injection_id):
         raise HTTPException(
             status_code=404, detail=f"unknown injection '{injection_id}'"
         )
-    state.clear_health_cache()
-    predictor.invalidate()
+    state.clear_health_cache(existing.turbine_id)
     return {
         "deleted": injection_id,
         "injections": [inj.to_dict() for inj in state.injections.list()],
@@ -713,6 +787,7 @@ def delete_injection(injection_id: str) -> dict[str, object]:
 
 
 @app.get("/api/predictions")
+@_serialized
 def predictions(turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, object]:
     """Current predictor prognoses per component for the given turbine."""
     target = turbine_id or DEFAULT_TURBINE_ID
@@ -773,28 +848,26 @@ async def events_sse(
             "turbine_id": turbine_id or DEFAULT_TURBINE_ID,
         }
 
-    def _next(timeout: float):
-        try:
-            return alerts.get(timeout=timeout)
-        except queue.Empty:
-            return None
-
     async def _generator():
-        nonlocal alerts
         alerts = predictor.subscribe(**subscriber_kwargs)
         try:
             yield ": connected\n\n"
+            last_sent = time.monotonic()
             while True:
-                alert = await asyncio.to_thread(_next, 15.0)
-                if alert is None:
-                    yield ": keepalive\n\n"
+                try:
+                    alert = alerts.get_nowait()
+                except queue.Empty:
+                    if time.monotonic() - last_sent >= 15.0:
+                        yield ": keepalive\n\n"
+                        last_sent = time.monotonic()
+                    await asyncio.sleep(0.25)
                     continue
                 payload = {"turbine_id": alert.turbine_id, **alert.event}
                 yield f"data: {json.dumps(payload)}\n\n"
+                last_sent = time.monotonic()
         finally:
             predictor.unsubscribe(alerts)
 
-    alerts = None
     return StreamingResponse(
         _generator(),
         media_type="text/event-stream",

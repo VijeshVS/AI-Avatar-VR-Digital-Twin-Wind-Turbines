@@ -2,6 +2,18 @@ const HEALTH_OK = 0.75;
 const HEALTH_WARN = 0.45;
 const HISTORY_POINTS = 60;
 const POLL_MS = 1000;
+const READ_TIMEOUT_MS = 15000;
+
+// A hung proxy/network request must eventually release its in-flight guard.
+async function fetchRead(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const state = {
   data: null,
@@ -22,6 +34,9 @@ const state = {
   eventsStream: null,
   scrubbing: false,
   loading: false,
+  fleetLoading: false,
+  injectionsLoading: false,
+  applyingPreset: false,
   asking: false,
   answerMode: 'summary',
   activeTab: 'copilot',
@@ -411,7 +426,7 @@ function addEvent(event) {
 
 async function loadEventLog() {
   try {
-    const response = await fetch(
+    const response = await fetchRead(
       `/api/events/log?turbine_id=${encodeURIComponent(state.turbineId)}`,
       { cache: 'no-store' },
     );
@@ -627,25 +642,31 @@ function renderFleet(meta) {
 }
 
 async function loadFleet() {
+  if (state.fleetLoading) return;
+  state.fleetLoading = true;
+  const siteId = state.siteId;
   try {
     const params = new URLSearchParams();
     if (state.siteId) params.set('site', state.siteId);
     const query = params.toString();
-    const response = await fetch(`/api/fleet/risk${query ? `?${query}` : ''}`, {
+    const response = await fetchRead(`/api/fleet/risk${query ? `?${query}` : ''}`, {
       cache: 'no-store',
     });
     if (!response.ok) return;
     const payload = await response.json();
+    if (siteId !== state.siteId) return;
     state.fleet = payload.turbines || [];
     renderFleet(payload);
   } catch (_) {
     // Detail polling keeps working when the fleet table is momentarily offline.
+  } finally {
+    state.fleetLoading = false;
   }
 }
 
 async function loadSites() {
   try {
-    const response = await fetch('/api/sites', { cache: 'no-store' });
+    const response = await fetchRead('/api/sites', { cache: 'no-store' });
     if (!response.ok) return;
     const payload = await response.json();
     state.sites = payload.sites || [];
@@ -772,13 +793,17 @@ function renderActiveInjections() {
 }
 
 async function loadInjections() {
+  if (state.injectionsLoading) return;
+  state.injectionsLoading = true;
+  const turbineId = state.turbineId;
   try {
-    const response = await fetch(
+    const response = await fetchRead(
       `/api/inject?turbine_id=${encodeURIComponent(state.turbineId)}`,
       { cache: 'no-store' },
     );
     if (!response.ok) return;
     const payload = await response.json();
+    if (turbineId !== state.turbineId) return;
     const injections = payload.injections || [];
     const fingerprint = JSON.stringify(injections);
     if (state.injectionFingerprint !== null && fingerprint !== state.injectionFingerprint) {
@@ -791,12 +816,14 @@ async function loadInjections() {
     renderActiveInjections();
   } catch (_) {
     // Keep last known injection list when polling offline.
+  } finally {
+    state.injectionsLoading = false;
   }
 }
 
 async function loadCatalog() {
   try {
-    const response = await fetch('/api/inject/catalog', { cache: 'no-store' });
+    const response = await fetchRead('/api/inject/catalog', { cache: 'no-store' });
     if (!response.ok) return;
     const catalog = await response.json();
     state.catalog = catalog;
@@ -839,42 +866,48 @@ async function loadCatalog() {
 }
 
 async function applyPreset(presetId) {
-  if (!state.catalog) return;
+  if (!state.catalog || state.applyingPreset) return;
   const preset = (state.catalog.presets || []).find((item) => item.id === presetId);
   if (!preset) return;
 
-  try {
-    await fetch('/api/inject/reset', {
+  state.applyingPreset = true;
+  const turbineId = state.turbineId;
+  // Stop the poll loop during the multi-request mutation and do not proceed
+  // after a failed reset/injection. This keeps both clients on one scenario.
+  const post = async (url, payload) => {
+    const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        turbine_id: state.turbineId,
-        reset_t: Boolean(preset.reset_t),
-      }),
+      body: JSON.stringify(payload),
     });
-    await fetch('/api/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        scenario: preset.scenario || 'nominal',
-        reset_t: Boolean(preset.reset_t),
-        playing: preset.playing !== undefined ? Boolean(preset.playing) : true,
-        speed: preset.speed || 1.0,
-      }),
+    if (!response.ok) throw new Error(`HTTP ${response.status} (${url})`);
+    return response.json();
+  };
+  try {
+    await post('/api/inject/reset', {
+      turbine_id: turbineId,
+      reset_t: Boolean(preset.reset_t),
+    });
+    await post('/api/session', {
+      scenario: preset.scenario || 'nominal',
+      reset_t: Boolean(preset.reset_t),
+      playing: false,
+      speed: preset.speed || 1.0,
     });
     for (const inj of preset.injections || []) {
-      await fetch('/api/inject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...inj, turbine_id: state.turbineId }),
-      });
+      await post('/api/inject', { ...inj, turbine_id: turbineId });
     }
+    await post('/api/session', {
+      playing: preset.playing !== undefined ? Boolean(preset.playing) : true,
+    });
     state.history.clear();
     await loadEventLog();
     await loadInjections();
     await load();
   } catch (error) {
     renderOffline(String(error));
+  } finally {
+    state.applyingPreset = false;
   }
 }
 
@@ -1110,13 +1143,15 @@ function renderOffline(message) {
 async function load() {
   if (state.loading) return;
   state.loading = true;
+  const turbineId = state.turbineId;
   try {
-    const response = await fetch(
-      `/api/turbines/${encodeURIComponent(state.turbineId)}/state`,
+    const response = await fetchRead(
+      `/api/turbines/${encodeURIComponent(turbineId)}/state`,
       { cache: 'no-store' },
     );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
+    if (turbineId !== state.turbineId) return;
     state.data = payload;
     renderHealth(payload);
     maybeAskOnLoad();
@@ -1143,7 +1178,7 @@ async function command(body) {
 
 async function loadScenarios() {
   try {
-    const response = await fetch('/api/scenarios', { cache: 'no-store' });
+    const response = await fetchRead('/api/scenarios', { cache: 'no-store' });
     const payload = await response.json();
     state.scenarios = payload.scenarios || [];
     el.scenarios.innerHTML = state.scenarios
@@ -1437,6 +1472,7 @@ async function boot() {
 
 boot();
 setInterval(() => {
+  if (state.applyingPreset) return;
   load();
   loadFleet();
   loadInjections();
