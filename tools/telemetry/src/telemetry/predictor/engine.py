@@ -17,6 +17,7 @@ After a backward seek or scenario/injection change the registry calls
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from .. import health as rule_health
@@ -53,6 +54,7 @@ _COMPONENT_SENSOR_INPUTS = {
 }
 
 
+@lru_cache(maxsize=len(COMPONENT_SIGNAL_WEIGHTS))
 def _alarm_signals(component_id: str) -> set[str]:
     """Every measured channel that can move this component's health score.
 
@@ -129,7 +131,7 @@ class PredictorEngine:
         for cs in self._components.values():
             cs.reset()
 
-    def update(self, sample: Sample) -> dict[str, ComponentPrognosis]:
+    def update(self, sample: Sample, *, forecast: bool = True) -> dict[str, ComponentPrognosis]:
         """Process one asset-hour sample; return current prognoses."""
         # 1. Sensor guard (runs before residuals, on measured values only)
         measured = dict(sample.measured)
@@ -291,7 +293,10 @@ class PredictorEngine:
             )
             gate_open = cs.gate.update(z_max)
 
-            # TTF forecast
+            # Forecasts and wire contributors are pure reads. Intermediate
+            # replay ticks update every detector but do not return snapshots.
+            if not forecast:
+                continue
             ttf, band, conf = trend_estimate(cs.window, comp_health, gate_open)
 
             if len(cs.window) < 72 and band != "critical":

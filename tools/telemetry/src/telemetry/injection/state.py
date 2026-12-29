@@ -2,18 +2,33 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ..models import DEFAULT_TURBINE_ID, SCHEMA_VERSION, UNITS
 from .catalog import get_entry
 from .models import Injection, Progression, new_injection_id
 
+MAX_INJECTIONS = 64
+MAX_PER_TURBINE = 8
+
 
 def _validate_params(entry_type: str, raw_params: dict[str, Any] | None) -> dict[str, Any]:
     entry = get_entry(entry_type)
     params = dict(entry.default_params)
-    if raw_params:
+    if raw_params is not None:
+        if not isinstance(raw_params, dict):
+            raise ValueError("params must be an object")
+        if set(raw_params) - (set(entry.default_params) | {"signal", "held_value", "scale", "bias"}):
+            raise ValueError("unrecognized injection params")
         params.update(raw_params)
+    for key, val in params.items():
+        if val is None or isinstance(val, str) and key == "signal":
+            continue
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise ValueError(f"param '{key}' must be numeric")
+        if not math.isfinite(val) or abs(val) > 1_000_000:
+            raise ValueError(f"param '{key}' must be finite and within simulation bounds")
 
     if entry.category == "sensor":
         signal = params.get("signal")
@@ -102,6 +117,8 @@ class InjectionStore:
         turbine_id: str = DEFAULT_TURBINE_ID,
         injection_id: str | None = None,
     ) -> Injection:
+        if len(self._items) >= MAX_INJECTIONS or len(self.for_turbine(turbine_id)) >= MAX_PER_TURBINE:
+            raise ValueError("too many active injections; remove or reset existing injections first")
         existing_ids = {item.id for item in self._items}
         injection = build_injection(
             type_id=type_id,
@@ -158,6 +175,8 @@ class InjectionStore:
         if not isinstance(raw_items, list):
             raise ValueError("import payload must contain an 'injections' list")
 
+        if len(raw_items) > MAX_INJECTIONS:
+            raise ValueError("too many imported injections")
         imported: list[Injection] = []
         seen_ids: set[str] = set()
         for raw in raw_items:
@@ -176,6 +195,8 @@ class InjectionStore:
                 injection_id=raw.get("id"),
                 existing_ids=seen_ids,
             )
+            if sum(item.turbine_id == inj.turbine_id for item in imported) >= MAX_PER_TURBINE:
+                raise ValueError("too many imported injections for one turbine")
             seen_ids.add(inj.id)
             imported.append(inj)
 

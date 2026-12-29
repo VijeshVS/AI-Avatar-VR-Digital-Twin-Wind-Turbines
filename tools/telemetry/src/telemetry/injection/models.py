@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -42,18 +43,22 @@ class Progression:
             raise ValueError(
                 f"unknown progression kind '{self.kind}'; expected one of {PROGRESSION_KINDS}"
             )
+        if not all(math.isfinite(value) for value in (
+            self.duration_h, self.duty, self.settle_h or 0.0, self.period_h or 0.0
+        )):
+            raise ValueError("progression values must be finite")
         if self.duration_h < 0.0:
             raise ValueError("duration_h must be non-negative")
         if self.curve not in RAMP_CURVES:
             raise ValueError(
                 f"unknown ramp curve '{self.curve}'; expected one of {RAMP_CURVES}"
             )
-        if self.steps < 2:
-            raise ValueError("steps must be at least 2")
+        if not 2 <= self.steps <= 50:
+            raise ValueError("steps must be between 2 and 50")
         if self.settle_h is not None and self.settle_h < 0.0:
             raise ValueError("settle_h must be non-negative")
-        if self.period_h is not None and self.period_h <= 0.0:
-            raise ValueError("period_h must be positive")
+        if self.period_h is not None and self.period_h < 0.001:
+            raise ValueError("period_h must be at least 0.001 asset-hours")
         if not 0.0 < self.duty <= 1.0:
             raise ValueError("duty must be in (0, 1]")
 
@@ -109,8 +114,8 @@ class Injection:
             raise ValueError("injection id must be a non-empty string")
         if not 0.0 <= self.severity <= 1.0:
             raise ValueError("severity must be in [0.0, 1.0]")
-        if self.onset_asset_h < 0.0:
-            raise ValueError("onset_asset_h must be non-negative")
+        if not math.isfinite(self.onset_asset_h) or self.onset_asset_h < 0.0:
+            raise ValueError("onset_asset_h must be finite and non-negative")
 
     def to_dict(self) -> dict[str, Any]:
         return {

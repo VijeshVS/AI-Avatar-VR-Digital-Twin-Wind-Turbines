@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -247,7 +248,8 @@ def active_power(wind: float, rpm: float, derate: float) -> float:
 
 
 _ANGLE_DT = 0.05
-_ANGLE_CACHE: dict[int, float] = {0: 0.0}  # unwrapped radians at whole seconds
+_ANGLE_CACHE: list[float] = [0.0]  # unwrapped radians at whole seconds
+_ANGLE_LOCK = threading.Lock()
 
 
 def _nominal_rpm_at(t: float) -> float:
@@ -276,11 +278,12 @@ def rotor_angle_rad(t: float) -> float:
     client polling forward in time pays for one second of integration per frame.
     """
     seconds = int(max(0.0, t))
-    base = max(k for k in _ANGLE_CACHE if k < seconds) if seconds else 0
-    angle = _ANGLE_CACHE.get(base, 0.0)
-    for s in range(base + 1, seconds + 1):
-        angle += _integrate_angle(s - 1.0, float(s))
-        _ANGLE_CACHE[s] = angle
+    # Prefix cache is append-only and indexed directly. Concurrent requests
+    # must not iterate a dictionary while another thread extends it.
+    with _ANGLE_LOCK:
+        for s in range(len(_ANGLE_CACHE), seconds + 1):
+            _ANGLE_CACHE.append(_ANGLE_CACHE[-1] + _integrate_angle(s - 1.0, float(s)))
+        angle = _ANGLE_CACHE[seconds]
     if seconds:
         angle += _integrate_angle(float(seconds), max(0.0, t))
     return angle % (2.0 * math.pi)

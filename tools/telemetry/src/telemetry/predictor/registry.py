@@ -41,13 +41,14 @@ class PredictorRegistry:
 
     def __init__(self) -> None:
         self._engines: dict[str, PredictorEngine] = {}
-        # {turbine_id: {(fingerprint, tick): {component: ComponentPrognosis}}}
+        # Only the current result is reusable; earlier results cannot restore engine state.
         self._cache: dict[str, dict[tuple[str, int], dict[str, ComponentPrognosis]]] = {}
         self._high_tick: dict[str, int] = {}
         self._current_key: dict[str, tuple[str, int]] = {}
         self._published: dict[str, set[str]] = {}
         self._subscribers: dict[queue.Queue[Alert], frozenset[str] | None] = {}
         self._lock = threading.RLock()
+        self._subscriber_lock = threading.Lock()
 
     # -- engine lifecycle --------------------------------------------------
 
@@ -70,6 +71,27 @@ class PredictorRegistry:
             self._high_tick.pop(tid, None)
             self._current_key.pop(tid, None)
             self._published.pop(tid, None)
+
+    def extend_stream(
+        self, turbine_id: str, scenario: str, old_fingerprint: str,
+        new_fingerprint: str, first_changed_tick: float,
+    ) -> bool:
+        """Reuse a verified unchanged prefix when a future injection is added.
+
+        The current engine is equivalent to a replay only if every tick it has
+        processed precedes the new injection. Otherwise fall back to replay.
+        """
+        with self._lock:
+            key = self._current_key.get(turbine_id)
+            if key is None or key[0] != make_stream_fingerprint(scenario, old_fingerprint):
+                return False
+            if key[1] >= first_changed_tick:
+                return False
+            new_key = (make_stream_fingerprint(scenario, new_fingerprint), key[1])
+            cached = self._cache[turbine_id][key]
+            self._cache[turbine_id] = {new_key: cached}
+            self._current_key[turbine_id] = new_key
+            return True
 
     # -- main update path --------------------------------------------------
 
@@ -130,23 +152,20 @@ class PredictorRegistry:
             if sample_source is not None:
                 # Replay the historical ticks strictly before the target.
                 for historical_tick in range(tick):
-                    self._cache_result(
-                        turb_cache, engine, sample_source(historical_tick), fingerprint
-                    )
+                    engine.update(sample_source(historical_tick), forecast=False)
                 high = tick - 1
         elif sample_source is not None and tick > (high if high is not None else -1) + 1:
             # The clock jumped forward (the console polls once a second, which
             # is eight asset-hours).  Feed every skipped tick so the EWMA and
             # trend see the same stream they would during continuous playback.
             for missing_tick in range((high if high is not None else -1) + 1, tick):
-                result = self._cache_result(
-                    turb_cache, engine, sample_source(missing_tick), fingerprint
-                )
+                engine.update(sample_source(missing_tick), forecast=False)
                 if publish_events:
-                    self._publish(tid, result)
+                    self._publish_events(tid, engine.all_active_events())
                 high = missing_tick
 
         result = engine.update(sample)
+        turb_cache.clear()
         turb_cache[cache_key] = result
         self._high_tick[tid] = max(high if high is not None else -1, tick)
         self._current_key[tid] = cache_key
@@ -156,28 +175,23 @@ class PredictorRegistry:
 
         return result
 
-    @staticmethod
-    def _cache_result(
-        turb_cache: dict[tuple[str, int], dict[str, ComponentPrognosis]],
-        engine: PredictorEngine,
-        sample: Sample,
-        fingerprint: str,
-    ) -> dict[str, ComponentPrognosis]:
-        result = engine.update(sample)
-        turb_cache[(fingerprint, sample.tick)] = result
-        return result
-
     def _publish(
         self, turbine_id: str, result: dict[str, ComponentPrognosis]
     ) -> None:
         """Queue alert events once per event id (the store keeps them active)."""
+        self._publish_events(
+            turbine_id,
+            (event for prognosis in result.values() for event in prognosis.active_events),
+        )
+
+    def _publish_events(self, turbine_id: str, events: Iterable[dict[str, Any]]) -> None:
         published = self._published.setdefault(turbine_id, set())
-        for prognosis in result.values():
-            for event in prognosis.active_events:
-                event_id = str(event.get("event_id", ""))
-                if not event_id or event_id in published:
-                    continue
-                published.add(event_id)
+        for event in events:
+            event_id = str(event.get("event_id", ""))
+            if not event_id or event_id in published:
+                continue
+            published.add(event_id)
+            with self._subscriber_lock:
                 for subscriber, owners in self._subscribers.items():
                     if owners is not None and turbine_id not in owners:
                         continue
@@ -207,12 +221,12 @@ class PredictorRegistry:
         else:
             owners = None
         subscriber: queue.Queue[Alert] = queue.Queue(maxsize=512)
-        with self._lock:
+        with self._subscriber_lock:
             self._subscribers[subscriber] = owners
         return subscriber
 
     def unsubscribe(self, subscriber: queue.Queue[Alert]) -> None:
-        with self._lock:
+        with self._subscriber_lock:
             self._subscribers.pop(subscriber, None)
 
     def event_history(self, turbine_id: str = DEFAULT_TURBINE_ID) -> list[dict]:
@@ -226,6 +240,14 @@ class PredictorRegistry:
             return engine.all_active_events() if engine else []
 
     # -- current prognosis snapshot ----------------------------------------
+
+    def current_for(self, turbine_id: str, scenario: str,
+                    fingerprint: str, tick: int) -> dict[str, ComponentPrognosis]:
+        with self._lock:
+            key = (make_stream_fingerprint(scenario, fingerprint), tick)
+            if self._current_key.get(turbine_id) != key:
+                return {}
+            return self._cache.get(turbine_id, {}).get(key, {})
 
     def current(self, turbine_id: str = DEFAULT_TURBINE_ID) -> dict[str, ComponentPrognosis]:
         """Return the most recently computed prognoses for a turbine."""

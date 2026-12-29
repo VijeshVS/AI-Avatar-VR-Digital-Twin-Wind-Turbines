@@ -124,7 +124,7 @@ class FleetRegistry:
         fleet: Fleet | None = None,
         predictor: PredictorRegistry | None = None,
         *,
-        max_cache_entries: int = 240,
+        max_cache_entries: int = 32,
     ) -> None:
         self.fleet = fleet or Fleet.load()
         self.predictor = predictor or PredictorRegistry()
@@ -148,6 +148,15 @@ class FleetRegistry:
     @property
     def default_turbine_id(self) -> str:
         return self.fleet.default_turbine_id
+
+    def can_simulate(self, turbine_id: str) -> bool:
+        # Older clients may use an ad-hoc turbine identity. Cap the number of
+        # long-lived ad-hoc caches without changing the normal fleet contract.
+        with self._lock:
+            return turbine_id in self._simulators or (
+                0 < len(turbine_id) <= 64
+                and len(self._simulators) < len(self.fleet.turbines) + 8
+            )
 
     def simulator(self, turbine_id: str) -> TurbineSimulator:
         simulator = self._simulators.get(turbine_id)
@@ -228,7 +237,7 @@ class FleetRegistry:
 
     # -- invalidation ------------------------------------------------------
 
-    def reset(self, turbine_id: str | None = None) -> None:
+    def reset(self, turbine_id: str | None = None, *, invalidate_predictor: bool = True) -> None:
         """Forget cached state for one turbine, or the whole fleet."""
         with self._lock:
             targets = [turbine_id] if turbine_id else list(self._simulators)
@@ -241,7 +250,8 @@ class FleetRegistry:
                     del self._previous_health[key]
                 for key in [key for key in self._smoothed_health if key[0] == tid]:
                     del self._smoothed_health[key]
-            self.predictor.invalidate(turbine_id)
+            if invalidate_predictor:
+                self.predictor.invalidate(turbine_id)
 
     # -- frame computation -------------------------------------------------
 
@@ -382,19 +392,14 @@ class FleetRegistry:
         injections: Sequence[Injection] = (),
     ) -> dict[str, ComponentPrognosis]:
         """Return prognoses aligned to exactly this frame's tick."""
-        current = self.predictor.current(frame.turbine_id)
-        if current and all(
-            prediction.asset_time_h == frame.asset_time_h
-            for prediction in current.values()
-        ):
-            return current
-
-        sample = self.simulator(frame.turbine_id).sample_at_tick(
-            frame.tick, frame.scenario, injections
-        )
-        return self._tick_predictor(
-            frame.turbine_id, sample, frame.scenario, injections
-        )
+        # Only the exact scenario, injection set and tick can be reused.
+        key = self._key(frame.scenario, injections, frame.tick)
+        with self._lock:
+            cached = self._frames.get(frame.turbine_id, {}).get(key)
+            sample = cached[1] if cached is not None else self.simulator(
+                frame.turbine_id
+            ).sample_at_tick(frame.tick, frame.scenario, injections)
+            return self._tick_predictor(frame.turbine_id, sample, frame.scenario, injections)
 
     # -- snapshots ---------------------------------------------------------
 
@@ -472,11 +477,10 @@ class FleetRegistry:
                 else None
             )
 
-            predictions = self.predictor.current(turbine_id)
-            aligned = bool(predictions) and all(
-                prediction.asset_time_h == frame.asset_time_h
-                for prediction in predictions.values()
+            predictions = self.predictor.current_for(
+                turbine_id, frame.scenario, key[1], frame.tick
             )
+            aligned = bool(predictions)
             # Only injected turbines pay for a predictor update here. A healthy
             # turbine must not trigger a replay just to appear in the ranking.
             if injections and not aligned:
@@ -547,5 +551,6 @@ class FleetRegistry:
         ]
         rows.sort(key=lambda row: (row["health"], row["turbine_id"]))
         for rank, row in enumerate(rows, start=1):
-            row["rank"] = rank
+            # Cached risk rows can be shared with a site-filtered request.
+            rows[rank - 1] = {**row, "rank": rank}
         return rows

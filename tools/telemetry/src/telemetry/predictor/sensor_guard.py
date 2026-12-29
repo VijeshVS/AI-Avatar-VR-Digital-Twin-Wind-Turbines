@@ -133,7 +133,8 @@ class SensorGuardState:
             buf = self._history.get(sig_id, [])
             if len(buf) < FLATLINE_WINDOW:
                 continue
-            var = sum((v - sum(buf) / len(buf)) ** 2 for v in buf) / len(buf)
+            mean = sum(buf) / len(buf)
+            var = sum((v - mean) ** 2 for v in buf) / len(buf)
             if var > FLATLINE_VAR_THRESHOLD:
                 continue
             # Confirm: partner signal is actually changing
