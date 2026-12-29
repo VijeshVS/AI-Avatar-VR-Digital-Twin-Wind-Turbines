@@ -529,14 +529,20 @@ def _snapshot_payload(turbine_id: str, *, strict: bool = False) -> dict[str, obj
     session = state.snapshot()
     session["t"] = round(snapshot.frame.elapsed_s, 2)
     state.last_elapsed_s = snapshot.frame.elapsed_s
+    # The operator console uses the top-level keyed predictions object.
+    # Unity's TurbineStatePayload reads only frame.predictions (an array).
+    # Include both views of the same tick without changing the Unity build.
+    predictions = {
+        component: prediction.to_dict()
+        for component, prediction in snapshot.predictions.items()
+    }
+    frame = snapshot.frame.to_dict()
+    frame["predictions"] = list(predictions.values())
     return {
         "session": session,
-        "frame": snapshot.frame.to_dict(),
+        "frame": frame,
         "prognosis": snapshot.prognosis.to_dict(),
-        "predictions": {
-            component: prediction.to_dict()
-            for component, prediction in snapshot.predictions.items()
-        },
+        "predictions": predictions,
     }
 
 

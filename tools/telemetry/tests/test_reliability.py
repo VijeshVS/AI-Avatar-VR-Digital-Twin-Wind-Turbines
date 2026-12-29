@@ -144,20 +144,86 @@ def test_vercel_origin_is_allowed_without_unity_changes():
     assert response.headers["access-control-allow-origin"] == origin
 
 
-def test_every_catalogued_injection_returns_valid_frames():
-    """All user-visible single fault, weather and sensor choices."""
+# Expected fault signatures independent of catalogue effects. Same turbine,
+# same clock, nominal versus injected; this tests real changes, not just 200s.
+EXPECTED_SIGNAL = {
+    "gearbox_bearing_wear": ("gearbox_vibration_mm_s", 1),
+    "generator_cooling_loss": ("generator_winding_temp_c", 1),
+    "pitch_drift": ("pitch_angle_deg", 1),
+    "blade_imbalance": ("rotor_imbalance_index", 1),
+    "lubrication_degradation": ("gearbox_vibration_mm_s", 1),
+    "main_bearing_wear": ("nacelle_vibration_mm_s", 1),
+    "lightning": ("generator_winding_temp_c", 1),
+    "converter_trip": ("active_power_kw", -1),
+    "storm_overspeed": ("rotor_rpm", 1),
+    "bird_strike": ("rotor_imbalance_index", 1),
+    "pitch_seizure": ("pitch_position_error_deg", 1),
+    "extreme_weather": ("ambient_temp_c", 1),
+    "high_wind": ("wind_speed_ms", 1),
+    "cold_snap": ("ambient_temp_c", -1),
+    "sensor_stuck": ("gearbox_temp_c", 0),
+    "sensor_dropout": ("gearbox_temp_c", -1),
+    "sensor_noise_burst": ("gearbox_vibration_mm_s", 0),
+    "sensor_bias_drift": ("gearbox_temp_c", 1),
+}
+
+
+def test_every_catalogued_injection_changes_the_expected_unity_payload():
+    """Exercise the exact state endpoint polled by the Unity fleet client."""
     catalogue = client.get("/api/inject/catalog").json()
+    assert {entry["id"] for entry in catalogue["entries"]} == set(EXPECTED_SIGNAL)
     for entry in catalogue["entries"]:
+        typ = entry["id"]
+        # Intermittent effects always start in their on slot. Gradual effects
+        # need enough simulated asset-hours to reach full severity.
+        t = 0 if typ in ("sensor_dropout", "sensor_noise_burst") else 45
         client.post("/api/inject/reset", json={"reset_t": True}).raise_for_status()
-        client.post("/api/session", json={"playing": False, "t": 0}).raise_for_status()
-        payload = {"type": entry["id"], "turbine_id": "T3", "severity": 1.0,
-                   "onset_asset_h": 0}
-        created = client.post("/api/inject", json=payload)
-        assert created.status_code == 200, (entry["id"], created.text)
-        client.post("/api/session", json={"playing": False, "t": 30}).raise_for_status()
-        frame = client.get("/api/turbines/T3/state")
-        assert frame.status_code == 200, (entry["id"], frame.text)
-        assert frame.json()["frame"]["turbine_id"] == "T3"
+        client.post("/api/session", json={"playing": False, "t": t}).raise_for_status()
+        before = client.get("/api/turbines/T3/state").json()["frame"]
+        created = client.post("/api/inject", json={
+            "type": typ, "turbine_id": "T3", "severity": 1.0, "onset_asset_h": 0,
+        })
+        assert created.status_code == 200, (typ, created.text)
+        response = client.get("/api/turbines/T3/state")
+        assert response.status_code == 200, (typ, response.text)
+        data = response.json()
+        after = data["frame"]
+        baseline = {item["id"]: item for item in before["signals"]}
+        injected = {item["id"]: item for item in after["signals"]}
+        signal, direction = EXPECTED_SIGNAL[typ]
+        delta = injected[signal]["value"] - baseline[signal]["value"]
+        if typ == "sensor_noise_burst" and delta == 0:
+            # Noise is seeded by the random injection ID. A zero at the first
+            # rounded sample is legitimate; the next samples are still on.
+            client.post("/api/session", json={"playing":False, "t":0.125}).raise_for_status()
+            noisy = client.get("/api/turbines/T3/state").json()["frame"]
+            sample = next(item for item in noisy["signals"] if item["id"] == signal)
+            assert sample["measured"] != sample["true"], typ
+            client.post("/api/session", json={"playing":False, "t":t}).raise_for_status()
+        elif direction:
+            assert delta * direction > 0, (typ, delta)
+        else:
+            assert abs(delta) > 0, (typ, delta)
+
+        assert after["turbine_id"] == "T3"
+        assert {item["component"]:item for item in after["predictions"]} == data["predictions"]
+        assert all(item["asset_time_h"] == after["asset_time_h"] for item in after["predictions"])
+        assert {"rotor_angle_deg", "rotor_imbalance_index", "pitch_angle_deg",
+                "gearbox_vibration_mm_s", "nacelle_vibration_mm_s",
+                "generator_winding_temp_c", "pitch_position_error_deg"} <= set(injected)
+        assert after["environment"]["rotor_rpm"] == pytest.approx(
+            injected["rotor_rpm"]["value"], abs=0.001)
+        target = entry["target_component"]
+        if target:
+            b = next(item["health"] for item in before["components"] if item["id"] == target)
+            a = next(item["health"] for item in after["components"] if item["id"] == target)
+            assert a < b and not after["healthy_asset"], (typ, a, b)
+        elif entry["category"] == "sensor":
+            assert after["healthy_asset"]
+            assert all(injected[key]["true"] == baseline[key]["true"] for key in baseline), typ
+        else:
+            # Weather is a change in inputs, not necessarily physical damage.
+            assert after["healthy_asset"]
         risk = client.get("/api/fleet/risk", params={"site": "site-b"})
-        assert risk.status_code == 200, (entry["id"], risk.text)
+        assert risk.status_code == 200, (typ, risk.text)
     client.post("/api/inject/reset", json={"reset_t": True}).raise_for_status()
