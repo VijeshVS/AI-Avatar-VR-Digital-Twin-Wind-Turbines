@@ -45,6 +45,28 @@ namespace Vrar.Presentation
             return any;
         }
 
+        /// <summary>Fit projected bounds to the world portion of a split viewport.</summary>
+        public static float ViewDistance(Bounds bounds, Vector3 outward, Camera camera, float fill, float minimum)
+        {
+            Quaternion view = Quaternion.Inverse(Quaternion.LookRotation(-outward, Vector3.up));
+            float vertical = Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * fill;
+            float horizontal = vertical * Mathf.Max(0.1f, camera.aspect);
+            Vector3 extent = bounds.extents;
+            float distance = minimum;
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var offset = new Vector3(
+                    (corner & 1) == 0 ? -extent.x : extent.x,
+                    (corner & 2) == 0 ? -extent.y : extent.y,
+                    (corner & 4) == 0 ? -extent.z : extent.z);
+                Vector3 projected = view * offset;
+                float needed = Mathf.Max(Mathf.Abs(projected.x) / horizontal, Mathf.Abs(projected.y) / vertical);
+                distance = Mathf.Max(distance, needed - projected.z + camera.nearClipPlane);
+            }
+
+            return distance;
+        }
+
         /// <summary>
         /// Distance at which a sphere of the bounds' radius fills
         /// <paramref name="fill"/> of the frame. The horizontal field of view is

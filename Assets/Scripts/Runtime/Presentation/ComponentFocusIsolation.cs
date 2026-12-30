@@ -33,6 +33,8 @@ namespace Vrar.Presentation
         private TurbineRig _rig;
         private ComponentFocus _focus;
         private readonly List<Fader> _structure = new List<Fader>();
+        private readonly List<Renderer> _hidden = new List<Renderer>();
+        private bool _hideContext;
         private MaterialPropertyBlock _block;
 
         /// <summary>
@@ -55,6 +57,12 @@ namespace Vrar.Presentation
 
         public void Bind(TurbineRig rig, ComponentFocus focus)
         {
+            if (_focus != null)
+            {
+                _focus.Changed -= Apply;
+            }
+
+            RestoreHidden();
             _rig = rig;
             _focus = focus;
             CollectStructure();
@@ -67,8 +75,15 @@ namespace Vrar.Presentation
             Apply();
         }
 
+        public void SetHideContext(bool hideContext)
+        {
+            _hideContext = hideContext;
+            Apply();
+        }
+
         private void OnDestroy()
         {
+            RestoreHidden();
             if (_focus != null)
             {
                 _focus.Changed -= Apply;
@@ -123,6 +138,7 @@ namespace Vrar.Presentation
 
         private void Apply()
         {
+            RestoreHidden();
             bool focused = _focus != null && _focus.HasFocus;
             string focusedId = focused ? _focus.ComponentId : null;
 
@@ -182,6 +198,39 @@ namespace Vrar.Presentation
                     fader.Renderer.SetPropertyBlock(StructureColor(fader));
                 }
             }
+
+            ComponentAvatar part = _hideContext && focused && _rig != null ? _rig.Avatar(focusedId) : null;
+            if (part != null)
+            {
+                HideContext(part.transform);
+            }
+        }
+
+        private void HideContext(Transform part)
+        {
+            foreach (Renderer renderer in _rig.GetComponentsInChildren<Renderer>())
+            {
+                if (renderer.forceRenderingOff || renderer.transform.IsChildOf(part))
+                {
+                    continue;
+                }
+
+                renderer.forceRenderingOff = true;
+                _hidden.Add(renderer);
+            }
+        }
+
+        private void RestoreHidden()
+        {
+            foreach (Renderer renderer in _hidden)
+            {
+                if (renderer != null)
+                {
+                    renderer.forceRenderingOff = false;
+                }
+            }
+
+            _hidden.Clear();
         }
 
         private MaterialPropertyBlock StructureColor(Fader fader)

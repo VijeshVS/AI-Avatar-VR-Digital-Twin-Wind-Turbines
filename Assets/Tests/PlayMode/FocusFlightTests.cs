@@ -14,10 +14,19 @@ namespace Vrar.Tests
     public class FocusFlightTests
     {
         private GameObject _rigObject;
+        private float _captureDeltaTime;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _captureDeltaTime = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+        }
 
         [TearDown]
         public void TearDown()
         {
+            Time.captureDeltaTime = _captureDeltaTime;
             if (_rigObject != null)
             {
                 Object.Destroy(_rigObject);
@@ -73,12 +82,13 @@ namespace Vrar.Tests
             // built from forward alone tends to break.
             var lookAt = new Vector3(0f, 90f, 0f);
 
-            rig.AutoFlyTo(new Vector3(0f, 0f, 40f), lookAt);
-            yield return WaitFor(() => Mathf.Abs(rig.EyePosition.y - 80f) < 3f);
+            Vector3 target = new Vector3(0f, 0f, 40f);
+            rig.AutoFlyTo(target, lookAt);
+            yield return WaitFor(() => Vector3.Distance(rig.transform.position, target) < 0.5f);
             yield return null;
 
             Vector3 toTarget = (lookAt - rig.EyePosition).normalized;
-            Vector3 forward = rig.transform.forward;
+            Vector3 forward = rig.Head.forward;
             Assert.Greater(Vector3.Dot(forward, toTarget), 0.95f);
         }
 
