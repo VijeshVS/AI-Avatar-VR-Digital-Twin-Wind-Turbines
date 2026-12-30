@@ -115,7 +115,7 @@ namespace Vrar.Presentation
             _hitRects.Clear();
             PointerOver = false;
 
-            if (_world == null || !_world.IsReady || BackendDialog.IsOpen)
+            if (_world == null || !_world.IsReady || BackendDialog.IsOpen || _world.Inspection?.IsActive == true)
             {
                 return;
             }

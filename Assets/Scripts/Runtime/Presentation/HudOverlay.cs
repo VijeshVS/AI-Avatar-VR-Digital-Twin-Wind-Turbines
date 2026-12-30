@@ -35,7 +35,7 @@ namespace Vrar.Presentation
     /// No style is constructed inside a draw call: GUIStyle instances are cloned
     /// from the skin, so building one per label would allocate every frame.
     /// </summary>
-    public sealed class HudOverlay : MonoBehaviour
+    public sealed partial class HudOverlay : MonoBehaviour
     {
         private const string TitleText = "WIND TURBINE DIGITAL TWIN";
         private const string OverviewHint =
@@ -127,15 +127,16 @@ namespace Vrar.Presentation
         public bool PanelEnabled => _panelEnabled;
 
         /// <summary>Panel width, capped so it never runs off a narrow Game view.</summary>
-        private float PanelWidth => Mathf.Min(_width, Mathf.Max(320f, Screen.width - ViewportMargin));
+        private float PanelWidth => _operatorView
+            ? Mathf.Min(_width, Mathf.Min(Screen.width * 0.56f, Mathf.Clamp(Screen.width * 0.39f, 280f, 530f)))
+            : Mathf.Min(_width, Mathf.Max(320f, Screen.width - ViewportMargin));
 
         /// <summary>
         /// Left edge of the panel. The MVP scene anchors it left; the site world
         /// anchors it right so the fleet list keeps the left margin.
         /// </summary>
-        private float PanelX => _anchorRight
-            ? Mathf.Max(16f, Screen.width - PanelWidth - 16f)
-            : 16f;
+        private float PanelX => _operatorView ? Screen.width - PanelWidth
+            : _anchorRight ? Mathf.Max(16f, Screen.width - PanelWidth - 16f) : 16f;
 
         /// <summary>Left edge of the readout, so another panel can sit beside it.</summary>
         public float PanelLeft => PanelX;
@@ -302,6 +303,12 @@ namespace Vrar.Presentation
             if (!_panelEnabled || BackendDialog.IsOpen)
             {
                 PointerOver = false;
+                return;
+            }
+
+            if (_operatorView)
+            {
+                DrawInspectionPanel();
                 return;
             }
 
@@ -823,13 +830,6 @@ namespace Vrar.Presentation
 
         private string HintText(bool focused)
         {
-            if (_operatorView)
-            {
-                return focused
-                    ? "← → or click to switch  ·  Tab cycles  ·  Esc returns to the operator"
-                    : "Tab cycles  ·  1-5 or click focuses  ·  Esc returns to the operator";
-            }
-
             return focused ? FocusHint : OverviewHint;
         }
 

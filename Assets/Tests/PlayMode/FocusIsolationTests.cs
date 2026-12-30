@@ -26,6 +26,7 @@ namespace Vrar.Tests
         {
             _rig = TurbineFactory.Build();
             _rigObject = _rig.gameObject;
+            TurbineFactory.BuildGround().transform.SetParent(_rigObject.transform, false);
             _focus = new ComponentFocus();
             _focus.SetOrder(Ids());
             _isolation = _rigObject.AddComponent<ComponentFocusIsolation>();
@@ -204,7 +205,11 @@ namespace Vrar.Tests
             {
                 if (candidate.name == name)
                 {
-                    return candidate.GetComponent<Renderer>();
+                    Renderer renderer = candidate.GetComponent<Renderer>();
+                    if (renderer != null)
+                    {
+                        return renderer;
+                    }
                 }
             }
 

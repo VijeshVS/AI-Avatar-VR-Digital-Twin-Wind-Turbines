@@ -62,22 +62,30 @@ namespace Vrar.Tests
             Camera camera = Camera.main;
             Assert.That(camera, Is.Not.Null, "the PoC scene needs a camera tagged MainCamera");
 
-            Vector3 min = new Vector3(-TurbineFactory.RotorRadius, 0f, -TurbineFactory.RotorRadius);
-            float tip = TurbineFactory.HubHeight + 1.5f + TurbineFactory.RotorRadius;
-            Vector3 max = new Vector3(TurbineFactory.RotorRadius, tip, TurbineFactory.RotorRadius);
-
-            for (int i = 0; i < 8; i++)
+            TurbineRig rig = Object.FindAnyObjectByType<TurbineRig>();
+            Transform rotor = rig.Rotor;
+            float radius = TurbineFactory.RotorRadius + 1.5f;
+            for (int step = 0; step < 24; step++)
             {
-                var corner = new Vector3(
-                    (i & 1) == 0 ? min.x : max.x,
-                    (i & 2) == 0 ? min.y : max.y,
-                    (i & 4) == 0 ? min.z : max.z);
-
-                Vector3 viewport = camera.WorldToViewportPoint(corner);
-                Assert.That(viewport.z, Is.GreaterThan(0f), $"corner {corner} is behind the camera");
-                Assert.That(viewport.x, Is.InRange(-0.02f, 1.02f), $"corner {corner} is cropped horizontally");
-                Assert.That(viewport.y, Is.InRange(-0.02f, 1.02f), $"corner {corner} is cropped vertically");
+                float angle = step * Mathf.PI / 12f;
+                Vector3 tip = rotor.TransformPoint(radius * new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
+                AssertInFrame(camera, tip);
             }
+
+            // Sample the actual tower base. A rotor-radius square at ground level
+            // checks empty terrain that the turbine camera never needs to frame.
+            Renderer tower = rig.transform.Find("Tower").GetComponent<Renderer>();
+            Bounds bounds = tower.bounds;
+            AssertInFrame(camera, new Vector3(bounds.min.x, bounds.min.y, bounds.min.z));
+            AssertInFrame(camera, new Vector3(bounds.max.x, bounds.min.y, bounds.max.z));
+        }
+
+        private static void AssertInFrame(Camera camera, Vector3 worldPosition)
+        {
+            Vector3 viewport = camera.WorldToViewportPoint(worldPosition);
+            Assert.That(viewport.z, Is.GreaterThan(0f), $"{worldPosition} is behind the camera");
+            Assert.That(viewport.x, Is.InRange(-0.02f, 1.02f), $"{worldPosition} is cropped horizontally");
+            Assert.That(viewport.y, Is.InRange(-0.02f, 1.02f), $"{worldPosition} is cropped vertically");
         }
 
         /// <summary>

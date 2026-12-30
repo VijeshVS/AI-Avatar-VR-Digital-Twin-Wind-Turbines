@@ -31,7 +31,6 @@ namespace Vrar.Presentation
         private const float PromptWidth = 476f;
         private const float PromptHeight = 70f;
         private const float PromptBottom = 118f;
-        private const float ConservativeAspect = 4f / 3f;
 
         private static readonly Color PanelFill = new Color(0.04f, 0.05f, 0.07f, 0.94f);
         private static readonly Color Accent = new Color(1f, 0.78f, 0.30f);
@@ -48,12 +47,10 @@ namespace Vrar.Presentation
         [Tooltip("How much of the frame the whole machine fills when the view opens.")]
         [SerializeField, Range(0.3f, 1f)] private float _machineFill = 0.80f;
         [SerializeField, Min(1f)] private float _machineMinDistance = 50f;
-        [SerializeField, Min(1f)] private float _machineMaxRadius = 70f;
 
         [Tooltip("How much of the frame a single component fills once it is focused.")]
-        [SerializeField, Range(0.3f, 1f)] private float _componentFill = 0.62f;
-        [SerializeField, Min(1f)] private float _componentMinDistance = 6f;
-        [SerializeField, Min(1f)] private float _componentMaxRadius = 22f;
+        [SerializeField, Range(0.3f, 1f)] private float _componentFill = 0.77f;
+        [SerializeField, Min(1f)] private float _componentMinDistance = 4f;
 
         private PlayerAvatar _avatar;
         private HudOverlay _hud;
@@ -64,7 +61,8 @@ namespace Vrar.Presentation
         private TurbineRig _rig;
         private ComponentFocusIsolation _isolation;
         private Camera _camera;
-        private Vector3 _returnPosition;
+        private Rect _returnViewport;
+        private float _viewSide;
         private bool _snap;
 
         private GUIStyle _promptTitle;
@@ -203,11 +201,17 @@ namespace Vrar.Presentation
             }
 
             _isolation.Bind(_rig, _hud.Focus);
+            _isolation.SetHideContext(true);
+            _hud.BindInspection(Exit, visible => _isolation?.SetHideContext(!visible));
 
-            // Remember the side the operator approached from; the camera pulls back
-            // along it so the machine is seen from where they were standing.
             _camera = _avatar.Camera;
-            _returnPosition = _camera != null ? _camera.transform.position : _avatar.EyePosition;
+            if (_camera != null)
+            {
+                _returnViewport = _camera.rect;
+            }
+
+            Vector3 approach = _avatar.Feet - _rig.transform.position;
+            _viewSide = Vector3.Dot(approach, _rig.transform.right) < 0f ? -1f : 1f;
             _avatar.SetControlEnabled(false);
             _avatar.SetCursorCaptured(false);
 
@@ -227,6 +231,11 @@ namespace Vrar.Presentation
 
             _hud?.Focus.Clear();
             _hud?.SetPanelEnabled(false);
+            _hud?.BindInspection(null, null);
+            if (_camera != null)
+            {
+                _camera.rect = _returnViewport;
+            }
 
             if (_isolation != null)
             {
@@ -255,6 +264,11 @@ namespace Vrar.Presentation
             return true;
         }
 
+        private void OnDisable()
+        {
+            Exit();
+        }
+
         private void LateUpdate()
         {
             if (!IsActive)
@@ -272,7 +286,18 @@ namespace Vrar.Presentation
         /// </summary>
         private void DriveCamera()
         {
-            if (_camera == null || !TryTarget(out Vector3 position, out Vector3 look))
+            if (_camera == null)
+            {
+                return;
+            }
+
+            var viewport = new Rect(0f, 0f, _hud.PanelLeft / Mathf.Max(1f, Screen.width), 1f);
+            if (_camera.rect != viewport)
+            {
+                _camera.rect = viewport;
+            }
+
+            if (!TryTarget(out Vector3 position, out Vector3 look))
             {
                 return;
             }
@@ -307,48 +332,33 @@ namespace Vrar.Presentation
             position = Vector3.zero;
             look = Vector3.zero;
 
-            bool component = _hud != null && _hud.Focus.HasFocus &&
-                             _rig.Avatar(_hud.Focus.ComponentId) != null;
-
-            Transform root = component
-                ? _rig.Avatar(_hud.Focus.ComponentId).transform
-                : _rig.transform;
-
+            string id = _hud.Focus.ComponentId;
+            Avatar.ComponentAvatar part = _hud.Focus.HasFocus ? _rig.Avatar(id) : null;
+            bool component = part != null;
+            Transform root = component ? part.transform : _rig.transform;
             if (!TryGetFramingBounds(root, component, out Bounds bounds))
             {
                 return false;
             }
 
-            float fov = _camera != null ? _camera.fieldOfView : 60f;
-            float distance = component
-                ? ComponentFraming.Distance(bounds, fov, _componentFill, _componentMinDistance,
-                    _componentMaxRadius, ConservativeAspect)
-                : ComponentFraming.Distance(bounds, fov, _machineFill, _machineMinDistance,
-                    _machineMaxRadius, ConservativeAspect);
-
-            Vector3 outward = _returnPosition - bounds.center;
-            outward.y = 0f;
-
-            if (outward.sqrMagnitude < 0.01f)
+            Vector3 rotorAxis = _rig.Rotor != null ? _rig.Rotor.forward : _rig.transform.forward;
+            Vector3 across = Vector3.Cross(Vector3.up, rotorAxis).normalized * _viewSide;
+            Vector3 outward = id switch
             {
-                outward = _avatar != null ? _avatar.transform.forward : Vector3.forward;
-                outward.y = 0f;
-            }
-
-            if (outward.sqrMagnitude < 0.01f)
-            {
-                outward = Vector3.forward;
-            }
-
+                "blade_set" => rotorAxis + across * 0.10f + Vector3.up * 0.12f,
+                "pitch_system" => rotorAxis + across * 0.62f + Vector3.up * 0.30f,
+                "main_bearing" => across + rotorAxis * 0.40f + Vector3.up * 0.42f,
+                "gearbox" => across + rotorAxis * 0.18f + Vector3.up * 0.53f,
+                "generator" => across - rotorAxis * 0.44f + Vector3.up * 0.36f,
+                _ => rotorAxis + across * 0.36f + Vector3.up * 0.18f
+            };
             outward.Normalize();
-            position = bounds.center + outward * distance;
-
-            // The machine is tall and the camera is already high, but a focused
-            // part near the tower foot must not put the lens under the terrain.
-            float floor = (_avatar != null ? _avatar.Feet.y : 0f) + 1.6f;
-            position.y = Mathf.Max(position.y, floor);
+            float distance = ComponentFraming.ViewDistance(bounds, outward, _camera,
+                component ? _componentFill : _machineFill,
+                component ? _componentMinDistance : _machineMinDistance);
 
             look = bounds.center;
+            position = look + outward * distance;
             return true;
         }
 
@@ -441,17 +451,17 @@ namespace Vrar.Presentation
                 }
 
                 Bounds local = renderer.localBounds;
-                Vector3 extents = Vector3.Scale(local.extents, renderer.transform.lossyScale);
-                Vector3 centre = renderer.transform.TransformPoint(local.center);
-
-                // The part turns about the hub, so the distance from the hub to its
-                // farthest point is the same at every rotor angle.
-                radius = Mathf.Max(radius, (centre - hub).magnitude + extents.magnitude);
-
-                Bounds world = renderer.bounds;
-                halfWidth = Mathf.Max(halfWidth,
-                    Mathf.Abs(Vector3.Dot(world.center - hub, axis)) +
-                    Mathf.Abs(Vector3.Dot(world.extents, axis)));
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var vertex = new Vector3(
+                        (corner & 1) == 0 ? local.min.x : local.max.x,
+                        (corner & 2) == 0 ? local.min.y : local.max.y,
+                        (corner & 4) == 0 ? local.min.z : local.max.z);
+                    Vector3 offset = renderer.transform.TransformPoint(vertex) - hub;
+                    float axial = Vector3.Dot(offset, axis);
+                    radius = Mathf.Max(radius, (offset - axis * axial).magnitude);
+                    halfWidth = Mathf.Max(halfWidth, Mathf.Abs(axial));
+                }
             }
 
             Vector3 disc = new Vector3(

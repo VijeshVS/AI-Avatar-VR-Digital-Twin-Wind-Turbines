@@ -159,6 +159,8 @@ namespace Vrar.Tests
             Assert.That(avatar.ControlEnabled, Is.False, "walking must not fight the inspection camera");
             Assert.That(avatar.CursorCaptured, Is.False, "the panel has to be clickable");
             Assert.That(hud.PanelEnabled, Is.True);
+            Assert.That(avatar.Camera.rect.xMax, Is.InRange(0.43f, 0.75f),
+                "the telemetry panel needs its own screen space");
 
             // The camera pulled back to the whole machine and is aimed at it.
             Assert.That(Vector3.Distance(avatar.Camera.transform.position, walkingCamera),
@@ -173,6 +175,7 @@ namespace Vrar.Tests
             Assert.That(world.Inspection.IsActive, Is.False);
             Assert.That(avatar.ControlEnabled, Is.True, "Escape must give the body back");
             Assert.That(hud.PanelEnabled, Is.False);
+            Assert.That(avatar.Camera.rect, Is.EqualTo(new Rect(0f, 0f, 1f, 1f)));
             Assert.That(Vector3.Distance(avatar.Camera.transform.position, walkingCamera),
                 Is.LessThan(2f), "closing the view must put the camera back on the boom");
         }
@@ -211,6 +214,12 @@ namespace Vrar.Tests
             Assert.That(gearbox.Focus, Is.EqualTo(FocusState.Focused));
             Assert.That(generator.Focus, Is.EqualTo(FocusState.Dimmed),
                 "the rest of the machine must fade around the focused part");
+
+            Assert.That(gearbox.GetComponentInChildren<Renderer>().forceRenderingOff, Is.False);
+            Renderer neighbour = generator.GetComponentInChildren<Renderer>();
+            Assert.That(neighbour.forceRenderingOff, Is.True, "the selected component gets a clear view");
+            view.Rig.GetComponent<ComponentFocusIsolation>().SetHideContext(false);
+            Assert.That(neighbour.forceRenderingOff, Is.False, "the operator can reveal the surrounding machine");
 
             float componentDistance = Vector3.Distance(avatar.Camera.transform.position,
                 world.Inspection.LastLookPoint);
