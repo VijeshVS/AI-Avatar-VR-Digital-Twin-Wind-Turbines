@@ -159,5 +159,28 @@ namespace Vrar.Tests
                 Object.DestroyImmediate(map);
             }
         }
+
+        [Test]
+        public void MinimapPlacesTreesAtTheirWorldCoordinates()
+        {
+            SiteInfo site = Site(11);
+            Vector2 center = SiteTerrain.Center(site, _turbines);
+            float extent = SiteTerrain.Extent(site, _turbines);
+            var tree = new Vector3(center.x + extent * 0.25f, 0f, center.y + extent * 0.25f);
+            Texture2D ground = SiteMap.Build(site, _turbines, center, extent);
+            Texture2D wooded = SiteMap.Build(site, _turbines, center, extent, new[] { tree });
+            try
+            {
+                int x = Mathf.FloorToInt((tree.x - (center.x - extent)) / (extent * 2f) * ground.width);
+                int y = Mathf.FloorToInt((tree.z - (center.y - extent)) / (extent * 2f) * ground.height);
+                Assert.That(wooded.GetPixel(x, y), Is.Not.EqualTo(ground.GetPixel(x, y)));
+                Assert.That(wooded.GetPixel(x, ground.height - 1 - y), Is.EqualTo(ground.GetPixel(x, ground.height - 1 - y)));
+            }
+            finally
+            {
+                Object.DestroyImmediate(ground);
+                Object.DestroyImmediate(wooded);
+            }
+        }
     }
 }

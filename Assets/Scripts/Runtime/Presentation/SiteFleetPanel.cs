@@ -70,7 +70,6 @@ namespace Vrar.Presentation
         public void Bind(SiteWorldController world)
         {
             _world = world;
-            EnsureMapTextures();
         }
 
         private void Update()
@@ -490,13 +489,13 @@ namespace Vrar.Presentation
             OperatorPanelTheme.PanelFrame(panel);
 
             // Header: title + compact mode / fleet badge.
-            OperatorPanelTheme.Label(new Rect(panel.x + 14f, panel.y + 8f, width - 110f, 26f),
+            OperatorPanelTheme.Label(new Rect(panel.x + 14f, panel.y + 8f, width - 140f, 26f),
                 "Site map", 16, OperatorPanelTheme.Text, true);
 
             bool drone = _world.Avatar != null && _world.Avatar.IsDrone;
-            string modeLabel = drone ? "DRONE" : $"{_world.Turbines.Count} SITES";
+            string modeLabel = drone ? "DRONE" : $"{_world.Turbines.Count} TURBINES";
             Color modeColour = drone ? OperatorPanelTheme.Accent : OperatorPanelTheme.Muted;
-            OperatorPanelTheme.Chip(new Rect(panel.xMax - 88f, panel.y + 10f, 74f, 22f), modeLabel, modeColour);
+            OperatorPanelTheme.Chip(new Rect(panel.xMax - 112f, panel.y + 10f, 98f, 22f), modeLabel, modeColour);
 
             EnsureMapTextures();
 
@@ -613,8 +612,8 @@ namespace Vrar.Presentation
                 GUI.DrawTexture(new Rect(point.x - 16f, point.y - 15f, 32f, 32f), _softShadow);
 
                 // Dark navy badge disc.
-                float badge = selected || hovered ? 26f : 24f;
-                GUI.color = new Color(0.04f, 0.08f, 0.12f, 0.92f);
+                float badge = selected || hovered ? 30f : 27f;
+                GUI.color = new Color(0.035f, 0.07f, 0.09f, 0.96f);
                 GUI.DrawTexture(new Rect(point.x - badge * 0.5f, point.y - badge * 0.5f, badge, badge), _disc);
 
                 // Health status ring around the disc.
@@ -623,8 +622,8 @@ namespace Vrar.Presentation
                 GUI.DrawTexture(new Rect(point.x - ring * 0.5f, point.y - ring * 0.5f, ring, ring), _thinRing);
 
                 // Crisp anti-aliased turbine silhouette inside.
-                float glyph = selected || hovered ? 19f : 17f;
-                GUI.color = Color.Lerp(status, Color.white, 0.38f);
+                float glyph = selected || hovered ? 22f : 20f;
+                GUI.color = new Color(0.96f, 0.98f, 0.94f);
                 GUI.DrawTexture(new Rect(point.x - glyph * 0.5f, point.y - glyph * 0.5f, glyph, glyph),
                     _turbineIcon, ScaleMode.StretchToFill, true);
                 GUI.color = Color.white;
@@ -643,14 +642,13 @@ namespace Vrar.Presentation
             GUI.color = new Color(0f, 0f, 0f, 0.60f);
             GUI.DrawTexture(new Rect(drawn.x - 14f, drawn.y - 13f, 28f, 28f), _softShadow);
 
-            GUI.color = new Color(0.04f, 0.09f, 0.14f, 0.92f);
-            GUI.DrawTexture(new Rect(drawn.x - 10.5f, drawn.y - 10.5f, 21f, 21f), _disc);
+            GUI.color = new Color(0.03f, 0.35f, 0.58f, 1f);
+            GUI.DrawTexture(new Rect(drawn.x - 12f, drawn.y - 12f, 24f, 24f), _disc);
 
-            GUI.color = new Color(OperatorPanelTheme.Accent.r, OperatorPanelTheme.Accent.g,
-                OperatorPanelTheme.Accent.b, 0.68f);
-            GUI.DrawTexture(new Rect(drawn.x - 11.5f, drawn.y - 11.5f, 23f, 23f), _thinRing);
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(drawn.x - 13f, drawn.y - 13f, 26f, 26f), _thinRing);
 
-            GUI.color = new Color(0.60f, 0.93f, 1f);
+            GUI.color = Color.white;
             Matrix4x4 previous = GUI.matrix;
             // The arrow is drawn pointing north; the body's yaw is clockwise from
             // +z, which is also clockwise on a north-up map.
@@ -1037,9 +1035,19 @@ namespace Vrar.Presentation
                 positions.Add(new Vector2(view.WorldPosition.x, view.WorldPosition.z));
             }
 
+            var trees = new List<Vector3>();
+            for (int i = 0; i < ObstacleField.Count; i++)
+            {
+                // Conifer footprints are larger than the boulder footprints.
+                if (ObstacleField.Radius(i) > 2f)
+                {
+                    trees.Add(ObstacleField.Position(i));
+                }
+            }
+
             _mapTexture = SiteMap.Build(_world.Site, positions,
                 new Vector2(_world.SiteCenter.x, _world.SiteCenter.y),
-                Mathf.Max(60f, _world.SiteExtent));
+                Mathf.Max(60f, _world.SiteExtent), trees);
         }
 
         private static Texture2D BuildDisc(int size)
