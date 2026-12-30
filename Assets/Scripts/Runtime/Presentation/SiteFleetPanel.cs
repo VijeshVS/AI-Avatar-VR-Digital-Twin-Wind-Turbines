@@ -5,6 +5,7 @@ using UnityEngine;
 using Vrar.Bootstrap;
 using Vrar.Environment;
 using Vrar.Fleet;
+using Vrar.Telemetry;
 using Vrar.Turbine;
 
 namespace Vrar.Presentation
@@ -47,13 +48,11 @@ namespace Vrar.Presentation
         private const float MapSize = 420f;
         private const float Margin = 20f;
         private const float AccentBarHeight = 3f;
-        private const float FooterHeight = 58f;
-        private const float HeaderHeight = 148f;
+        private const float FooterHeight = 50f;
+        private const float HeaderHeight = 161f;
         private const float GoWidth = 68f;
         private const float StatTileGap = 8f;
-        private const float AlertGap = 12f;
-        private const float AlertHeaderHeight = 34f;
-        private const float AlertRowHeight = 24f;
+        private const float ReadingHeight = 36f;
 
         /// <summary>
         /// Space kept clear at the bottom of the window for the control hint, so
@@ -69,11 +68,13 @@ namespace Vrar.Presentation
         private static readonly Color PlateFill = new Color(1f, 1f, 1f, 0.08f);
 
         private SiteWorldController _world;
+        private enum FleetTab { Turbines, Selected, Alerts }
+
+        private FleetTab _tab;
         private Vector2 _scroll;
         private GUIStyle _header;
         private GUIStyle _section;
         private GUIStyle _small;
-        private GUIStyle _alert;
         private GUIStyle _chip;
         private GUIStyle _faint;
         private GUIStyle _mapLabel;
@@ -86,7 +87,8 @@ namespace Vrar.Presentation
         private GUIStyle _go;
         private readonly List<Rect> _hitRects = new List<Rect>();
         private readonly List<Vector2> _mapPoints = new List<Vector2>();
-        private bool _listVisible = true;
+        private GUIStyle _wrapped;
+        private GUIStyle _value;
 
         private Texture2D _mapTexture;
         private Texture2D _turbineIcon;
@@ -120,18 +122,7 @@ namespace Vrar.Presentation
                 return;
             }
 
-            // Alerts are the urgent part of the console, so the list gives up
-            // rows for them rather than the other way round; the number chosen
-            // here is the number drawn, so the two never disagree.
-            float room = Screen.height - Margin - BottomClearance;
-            int alertCount = AlertBudget(room);
-            float reserve = alertCount == 0 ? 0f : AlertGap + AlertHeaderHeight + alertCount * AlertRowHeight;
-
-            float listBottom = DrawList(reserve);
-            if (_listVisible)
-            {
-                DrawAlerts(listBottom + AlertGap, alertCount);
-            }
+            DrawFleet();
 
             if (_world.AppState.Settings.minimapEnabled)
             {
@@ -157,119 +148,207 @@ namespace Vrar.Presentation
         /// </summary>
         private float PanelWidth => Mathf.Min(ListWidth, Mathf.Max(280f, Screen.width - Margin * 2f));
 
-        /// <summary>Everything in the panel that is not list rows.</summary>
-        private const float PanelChrome = HeaderHeight + FooterHeight + 12f;
-
-        /// <summary>How many alerts fit under the list without reaching the control hint.</summary>
-        private int AlertBudget(float room)
-        {
-            int most = Mathf.Min(_world.RecentAlerts.Count, 3);
-            for (int shown = most; shown > 0; shown--)
-            {
-                float reserve = AlertGap + AlertHeaderHeight + shown * AlertRowHeight;
-                if (room - PanelChrome - reserve >= RowHeight)
-                {
-                    return shown;
-                }
-            }
-
-            return 0;
-        }
-
-        /// <summary>Draw the fleet list and return the y coordinate it ends at.</summary>
-        private float DrawList(float reserve)
+        private void DrawFleet()
         {
             List<TurbineView> turbines = _world.Turbines;
             int atRisk = turbines.Count(view => FleetRisk.IsAtRisk(view.Row));
             int known = turbines.Count(view => view.Row != null);
-            float worst = 1f;
-            foreach (TurbineView turbine in turbines)
-            {
-                if (turbine.Row != null)
-                {
-                    worst = Mathf.Min(worst, turbine.Health);
-                }
-            }
-
+            float worst = turbines.Where(view => view.Row != null).Select(view => view.Health).DefaultIfEmpty(1f).Min();
             Color worstColour = known > 0 ? FleetRisk.ColorForHealth(worst) : Muted;
-            string worstText = known > 0 ? $"{worst * 100f:0}%" : "—";
 
             float width = PanelWidth;
-            float inner = width - 36f;
-            float rows = turbines.Count * (RowHeight + RowGap);
-
-            // On a short Game view the panel would otherwise grow down over the
-            // control hint. It gives up list rows first and stands down entirely
-            // if not even one fits, so the two plates never share pixels.
-            float room = Screen.height - Margin - BottomClearance;
-            float listHeight = Mathf.Min(Mathf.Min(rows, ListMaxHeight), room - PanelChrome - reserve);
-            _listVisible = listHeight >= RowHeight;
-            if (!_listVisible)
+            float inner = width - 28f;
+            float height = Mathf.Min(HeaderHeight + FooterHeight + ListMaxHeight,
+                Screen.height - Margin - BottomClearance);
+            if (height <= HeaderHeight + FooterHeight)
             {
-                return Margin;
+                return;
             }
 
-            float height = PanelChrome + listHeight;
             var panel = new Rect(Margin, Margin, width, height);
             _hitRects.Add(panel);
+            Fill(panel, PanelFill);
+            Fill(new Rect(panel.x, panel.y, panel.width, AccentBarHeight), Accent);
 
-            GUI.color = PanelFill;
-            GUI.DrawTexture(panel, Texture2D.whiteTexture);
-            GUI.color = Accent;
-            GUI.DrawTexture(new Rect(panel.x, panel.y, panel.width, AccentBarHeight), Texture2D.whiteTexture);
-            GUI.color = Color.white;
+            float x = panel.x + 14f;
+            GUI.Label(new Rect(x, panel.y + 10f, inner, 16f), "SITE FLEET", EyebrowStyle());
+            GUI.Label(new Rect(x, panel.y + 27f, inner, 31f), _world.Site?.DisplayName ?? "Wind farm", HeaderStyle());
 
-            float x = panel.x + 18f;
-            GUI.Label(new Rect(x, panel.y + 13f, inner, 14f), "SITE FLEET", EyebrowStyle());
-            GUI.Label(new Rect(x, panel.y + 30f, inner, 30f), _world.Site?.DisplayName ?? "site",
-                HeaderStyle());
-            GUI.Label(new Rect(x, panel.y + 64f, inner, 18f), "Sorted by risk — worst first",
-                SmallStyle());
-
-            // Three numbers the operator wants before reading a single row:
-            // how many machines there are, how many are in trouble, and how bad
-            // the worst one is.
             float tileWidth = (inner - StatTileGap * 2f) / 3f;
-            float tileY = panel.y + 92f;
-            DrawStatTile(new Rect(x, tileY, tileWidth, 44f), "MACHINES",
-                turbines.Count.ToString(), Color.white);
-            DrawStatTile(new Rect(x + tileWidth + StatTileGap, tileY, tileWidth, 44f), "AT RISK",
-                atRisk.ToString(),
-                atRisk == 0 ? FleetRisk.ColorForHealth(1f) : worstColour);
-            DrawStatTile(new Rect(x + (tileWidth + StatTileGap) * 2f, tileY, tileWidth, 44f),
-                "WORST HEALTH", worstText, worstColour);
+            float tileY = panel.y + 60f;
+            DrawStatTile(new Rect(x, tileY, tileWidth, 45f), "TURBINES", turbines.Count.ToString(), Color.white);
+            DrawStatTile(new Rect(x + tileWidth + StatTileGap, tileY, tileWidth, 45f), "AT RISK",
+                known > 0 ? atRisk.ToString() : "—", atRisk > 0 ? worstColour : Muted);
+            DrawStatTile(new Rect(x + (tileWidth + StatTileGap) * 2f, tileY, tileWidth, 45f),
+                "WORST HEALTH", known > 0 ? $"{worst * 100f:0}%" : "—", worstColour);
 
-            var view = new Rect(panel.x + 12f, panel.y + HeaderHeight, width - 24f, listHeight);
-            _scroll = GUI.BeginScrollView(view, _scroll,
-                new Rect(0f, 0f, width - 40f, turbines.Count * (RowHeight + RowGap)));
+            DrawTab(new Rect(x, panel.y + 117f, tileWidth, 33f), "Turbines", FleetTab.Turbines);
+            DrawTab(new Rect(x + tileWidth + StatTileGap, panel.y + 117f, tileWidth, 33f), "Selected", FleetTab.Selected);
+            DrawTab(new Rect(x + (tileWidth + StatTileGap) * 2f, panel.y + 117f, tileWidth, 33f),
+                $"Alerts ({_world.RecentAlerts.Count})", FleetTab.Alerts);
 
-            float y = 0f;
-            foreach (TurbineView turbine in _world.Sorted(turbines))
+            var view = new Rect(x, panel.y + HeaderHeight, inner, height - HeaderHeight - FooterHeight);
+            switch (_tab)
             {
-                DrawRow(new Rect(0f, y, width - 40f, RowHeight), turbine);
-                y += RowHeight + RowGap;
+                case FleetTab.Turbines:
+                    DrawFleetRows(view, turbines);
+                    break;
+                case FleetTab.Selected:
+                    DrawSelected(view, turbines.Find(turbine => turbine.Id == _world.SelectedTurbineId));
+                    break;
+                case FleetTab.Alerts:
+                    DrawAlertFeed(view);
+                    break;
             }
 
-            GUI.EndScrollView();
-
-            const float backendWidth = 96f;
-            var back = new Rect(
-                panel.x + 12f,
-                panel.yMax - FooterHeight + 2f,
-                width - 24f - backendWidth - 8f,
-                34f);
+            const float backendWidth = 90f;
+            var back = new Rect(x, panel.yMax - 41f, inner - backendWidth - 8f, 32f);
             if (Chip(back, "←  Return to map", Accent))
             {
                 _world.ReturnToMap();
             }
 
-            var backend = new Rect(back.xMax + 8f, back.y, backendWidth, 34f);
-            if (Chip(backend, "BACKEND", Accent))
+            if (Chip(new Rect(back.xMax + 8f, back.y, backendWidth, back.height), "Backend", Accent))
             {
                 BackendDialog.EnsureExists().Open();
             }
+        }
 
-            return panel.yMax;
+        private void DrawTab(Rect rect, string label, FleetTab tab)
+        {
+            if (Chip(rect, label, _tab == tab ? Accent : Color.white) && _tab != tab)
+            {
+                _tab = tab;
+                _scroll = Vector2.zero;
+            }
+
+            if (_tab == tab)
+            {
+                Fill(new Rect(rect.x, rect.yMax - 2f, rect.width, 2f), Accent);
+            }
+        }
+
+        private void DrawFleetRows(Rect view, List<TurbineView> turbines)
+        {
+            float width = view.width - 16f;
+            _scroll = GUI.BeginScrollView(view, _scroll,
+                new Rect(0f, 0f, width, 24f + turbines.Count * (RowHeight + RowGap)), false, true);
+            GUI.Label(new Rect(0f, 0f, width, 20f), "Health · Lowest first", SmallStyle());
+
+            float y = 24f;
+            foreach (TurbineView turbine in _world.Sorted(turbines))
+            {
+                DrawRow(new Rect(0f, y, width, RowHeight), turbine);
+                y += RowHeight + RowGap;
+            }
+
+            GUI.EndScrollView();
+        }
+
+        private void DrawSelected(Rect view, TurbineView turbine)
+        {
+            float width = view.width - 16f;
+            if (turbine == null)
+            {
+                GUI.Label(view, "Select a turbine from the list.", SmallStyle());
+                return;
+            }
+
+            FleetRiskRow risk = turbine.Row;
+            TelemetryFrame frame = turbine.Client?.LastFrame;
+            EnvironmentPayload environment = frame?.environment;
+            string status = turbine.Client?.Connected == true ? "Live telemetry"
+                : frame != null ? "Offline · last received readings" : "Awaiting telemetry";
+            string health = risk != null ? $"{risk.health:P0}  ·  {Readable(risk.health_state)}"
+                : frame?.components?.Length > 0 ? $"{frame.WorstHealth():P0}" : "—";
+
+            const float headerHeight = 55f;
+            const float contentHeight = headerHeight + 14 * ReadingHeight + 4f;
+            _scroll = GUI.BeginScrollView(view, _scroll, new Rect(0f, 0f, width, contentHeight), false, true);
+            GUI.Label(new Rect(0f, 0f, width - 76f, 27f), turbine.Id, HeaderStyle());
+            GUI.Label(new Rect(0f, 28f, width, 22f), status, SmallStyle());
+            if (Chip(new Rect(width - 72f, 0f, 72f, 29f), "Go  →", Accent))
+            {
+                _world.TeleportTo(turbine.Id);
+            }
+
+            float y = headerHeight;
+            DrawReading(width, ref y, "Health", health);
+            string forecast = risk?.days_to_critical > 0f
+                ? $"{risk.days_to_critical:0.0} days" : Readable(risk?.ttf_band);
+            DrawReading(width, ref y, "Failure forecast", forecast);
+            DrawReading(width, ref y, "Risk score", risk == null ? "—" : $"{risk.risk_score:P0}");
+            DrawReading(width, ref y, "Fleet rank", risk?.rank > 0 ? risk.rank.ToString() : "—");
+            DrawReading(width, ref y, "Active events", risk == null ? "—" : risk.event_count.ToString());
+            DrawReading(width, ref y, "Wind speed", environment == null ? "—" : $"{environment.wind_speed_ms:0.0} m/s");
+            DrawReading(width, ref y, "Rotor speed", environment == null ? "—" : $"{environment.rotor_rpm:0.0} rpm");
+            DrawReading(width, ref y, "Active power", environment == null ? "—" : $"{environment.active_power_kw:N0} kW");
+            DrawReading(width, ref y, "Rated power", turbine.Info?.rated_power > 0f ? $"{turbine.Info.rated_power:N0} kW" : "—");
+            DrawReading(width, ref y, "Ambient temperature", environment == null ? "—" : $"{environment.ambient_temp_c:0.0} °C");
+            DrawReading(width, ref y, "Yaw", environment == null ? "—" : $"{environment.yaw_deg:0.0}°");
+            DrawReading(width, ref y, "Asset time", frame == null ? "—" : $"{frame.asset_time_h:N0} h");
+            DrawReading(width, ref y, "Telemetry tick", frame != null ? frame.tick.ToString() : "—");
+            DrawReading(width, ref y, "Distance", $"{Vector3.Distance(_world.AvatarPosition, turbine.WorldPosition):N0} m");
+            GUI.EndScrollView();
+        }
+
+        private void DrawReading(float width, ref float y, string label, string value)
+        {
+            Fill(new Rect(0f, y, width, 1f), TrackFill);
+            GUI.Label(new Rect(3f, y + 2f, width * 0.52f, 29f), label, SmallStyle());
+            GUI.Label(new Rect(width * 0.53f, y + 2f, width * 0.47f - 3f, 29f), value,
+                ValueStyle());
+            y += ReadingHeight;
+        }
+
+        private void DrawAlertFeed(Rect view)
+        {
+            IReadOnlyList<FleetAlert> alerts = _world.RecentAlerts;
+            if (alerts.Count == 0)
+            {
+                GUI.Label(view, "No recent alerts.", SmallStyle());
+                return;
+            }
+
+            if (_wrapped == null)
+            {
+                _wrapped = Make(14, FontStyle.Normal, Color.white);
+                _wrapped.wordWrap = true;
+            }
+
+            float width = view.width - 16f;
+            float height = 0f;
+            foreach (FleetAlert alert in alerts)
+            {
+                height += 34f + _wrapped.CalcHeight(new GUIContent(alert.Headline), width - 20f);
+            }
+
+            _scroll = GUI.BeginScrollView(view, _scroll, new Rect(0f, 0f, width, height), false, true);
+            float y = 0f;
+            foreach (FleetAlert alert in alerts)
+            {
+                var headline = new GUIContent(alert.Headline);
+                float lineHeight = _wrapped.CalcHeight(headline, width - 20f);
+                Fill(new Rect(0f, y, width, 28f + lineHeight), PlateFill);
+                GUI.Label(new Rect(10f, y + 5f, width - 20f, 17f), alert.turbine_id, EyebrowStyle());
+                GUI.Label(new Rect(10f, y + 22f, width - 20f, lineHeight), headline, _wrapped);
+                y += 34f + lineHeight;
+            }
+
+            GUI.EndScrollView();
+        }
+
+        private static string Readable(string value)
+        {
+            return string.IsNullOrEmpty(value) ? "—" : value.Replace('_', ' ');
+        }
+
+        private static void Fill(Rect rect, Color colour)
+        {
+            Color previous = GUI.color;
+            GUI.color = colour;
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = previous;
         }
 
         /// <summary>A small labelled figure in the header, with a coloured rule.</summary>
@@ -334,14 +413,12 @@ namespace Vrar.Presentation
                 SelectionRequested?.Invoke(turbine.Id);
             }
 
-            GUI.Label(new Rect(row.x + 16f, row.y + 6f, 64f, 26f), turbine.Id, RowIdStyle());
+            GUI.Label(new Rect(row.x + 14f, row.y + 4f, contentRight - row.x - 94f, 24f),
+                selected ? $"{turbine.Id}  ·  Selected" : turbine.Id, RowIdStyle());
 
-            string band = data != null && !string.IsNullOrEmpty(data.ttf_band) ? data.ttf_band : null;
-            string detail = !known
-                ? "awaiting telemetry"
-                : band == null ? "no forecast"
-                : data.event_count > 0 ? $"TTF {band}  ·  {data.event_count} ev" : $"TTF {band}";
-            GUI.Label(new Rect(row.x + 84f, row.y + 9f, Mathf.Max(0f, contentRight - row.x - 174f), 20f),
+            string detail = !known ? "Awaiting telemetry"
+                : $"{Readable(data.health_state)}  ·  {data.event_count} events";
+            GUI.Label(new Rect(row.x + 14f, row.y + 26f, contentRight - row.x - 24f, 17f),
                 detail, RowBandStyle());
 
             GUI.color = colour;
@@ -349,7 +426,7 @@ namespace Vrar.Presentation
                 known ? $"{health * 100f:0}%" : "—", RowPercentStyle());
             GUI.color = Color.white;
 
-            DrawRowBar(new Rect(row.x + 16f, row.y + 40f, contentRight - row.x - 32f, 7f),
+            DrawRowBar(new Rect(row.x + 16f, row.y + 48f, contentRight - row.x - 32f, 5f),
                 known ? health : 0f, colour);
 
             var go = new Rect(row.xMax - GoWidth, row.y, GoWidth, row.height);
@@ -879,39 +956,6 @@ namespace Vrar.Presentation
             }
         }
 
-        private float DrawAlerts(float top, int shown)
-        {
-            IReadOnlyList<FleetAlert> alerts = _world.RecentAlerts;
-            if (alerts.Count == 0 || shown <= 0)
-            {
-                return top - AlertGap;
-            }
-
-            shown = Mathf.Min(shown, alerts.Count);
-            float width = PanelWidth;
-            var panel = new Rect(Margin, top, width, AlertHeaderHeight + shown * AlertRowHeight);
-            _hitRects.Add(panel);
-            GUI.color = PanelFill;
-            GUI.DrawTexture(panel, Texture2D.whiteTexture);
-            GUI.color = Accent;
-            GUI.DrawTexture(new Rect(panel.x, panel.y, 3f, panel.height), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-
-            Label(panel.x + 14f, panel.y + 8f, width - 28f, "ALERTS", SectionStyle());
-
-            float y = panel.y + 32f;
-            for (int i = 0; i < shown; i++)
-            {
-                FleetAlert alert = alerts[i];
-                GUI.color = new Color(1f, 0.72f, 0.35f);
-                Label(panel.x + 14f, y, width - 28f, $"{alert.turbine_id} · {alert.Headline}", AlertStyle());
-                GUI.color = Color.white;
-                y += AlertRowHeight;
-            }
-
-            return panel.yMax;
-        }
-
         private void DrawReturn()
         {
             Vector3 eye = _world.AvatarPosition;
@@ -920,19 +964,33 @@ namespace Vrar.Presentation
             // the same plate as every other panel: white-on-green at this size is
             // unreadable, and the plate is what keeps the bottom edge consistent
             // with the list above it.
-            var plate = new Rect(Margin - 10f, Screen.height - 40f, 610f, 28f);
+            var plate = new Rect(Margin - 10f, Screen.height - 40f, Mathf.Min(610f, Screen.width - 20f), 28f);
             _hitRects.Add(plate);
             GUI.color = PanelFill;
             GUI.DrawTexture(plate, Texture2D.whiteTexture);
             GUI.color = Color.white;
 
-            GUI.Label(new Rect(plate.x + 12f, plate.y + 6f, 470f, 18f),
+            GUI.Label(new Rect(plate.x + 12f, plate.y + 6f, Mathf.Min(470f, plate.width - 24f), 18f),
                 _world.Avatar != null && _world.Avatar.IsDrone
                     ? "WASD fly  ·  Shift fast  ·  Option up  ·  Ctrl down  ·  V land  ·  Esc frees it"
                     : "mouse look  ·  WASD walk  ·  Shift run  ·  C view  ·  V drone  ·  Esc frees it",
                 SmallStyle());
-            GUI.Label(new Rect(plate.x + 486f, plate.y + 6f, plate.width - 498f, 18f),
-                $"{eye.x:0}, {eye.z:0}", FaintStyle());
+            if (plate.width >= 570f)
+            {
+                GUI.Label(new Rect(plate.x + 486f, plate.y + 6f, plate.width - 498f, 18f),
+                    $"{eye.x:0}, {eye.z:0}", FaintStyle());
+            }
+        }
+
+        private GUIStyle ValueStyle()
+        {
+            if (_value == null)
+            {
+                _value = Make(14, FontStyle.Bold, Color.white);
+                _value.alignment = TextAnchor.MiddleRight;
+            }
+
+            return _value;
         }
 
         private GUIStyle FaintStyle()
@@ -972,11 +1030,6 @@ namespace Vrar.Presentation
             bool pressed = GUI.Button(rect, GUIContent.none, GUIStyle.none);
             GUI.Label(rect, label, ChipStyle(textColour));
             return pressed;
-        }
-
-        private static void Label(float x, float y, float width, string text, GUIStyle style)
-        {
-            GUI.Label(new Rect(x, y, width, 24f), text, style);
         }
 
         private GUIStyle RowIdStyle()
@@ -1023,7 +1076,7 @@ namespace Vrar.Presentation
 
         private GUIStyle StatCaptionStyle()
         {
-            return _statCaption ??= Make(10, FontStyle.Bold, Faint);
+            return _statCaption ??= Make(11, FontStyle.Bold, Muted);
         }
 
         private GUIStyle StatValueStyle()
@@ -1044,11 +1097,6 @@ namespace Vrar.Presentation
         private GUIStyle SmallStyle()
         {
             return _small ??= Make(13, FontStyle.Normal, Muted);
-        }
-
-        private GUIStyle AlertStyle()
-        {
-            return _alert ??= Make(13, FontStyle.Normal, Color.white);
         }
 
         private GUIStyle ChipStyle(Color colour)

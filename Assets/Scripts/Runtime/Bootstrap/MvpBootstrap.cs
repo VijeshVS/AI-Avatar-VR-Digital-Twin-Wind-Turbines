@@ -3,7 +3,6 @@ using System.Collections;
 using System.IO;
 using System.Text;
 using UnityEngine;
-using Vrar.AI;
 using Vrar.Avatar;
 using Vrar.Presentation;
 using Vrar.Telemetry;
@@ -92,9 +91,6 @@ namespace Vrar.Bootstrap
 
             _focusIsolation = gameObject.AddComponent<ComponentFocusIsolation>();
             _focusIsolation.Bind(_rig, _hud.Focus);
-
-            CopilotPanel copilot = gameObject.AddComponent<CopilotPanel>();
-            copilot.Bind(this);
 
             _source = CreateSource();
             if (_source is HttpTelemetrySource http)
@@ -269,7 +265,7 @@ namespace Vrar.Bootstrap
                 yield break;
             }
 
-            int index = CopilotPanel.IndexOfComponent(_rig, componentId);
+            int index = _rig != null ? _rig.IndexOfComponent(componentId) : -1;
             if (index >= 0)
             {
                 Focus?.Select(index);

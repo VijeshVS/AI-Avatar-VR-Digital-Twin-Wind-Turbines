@@ -51,18 +51,18 @@ namespace Vrar.Tests
             _rig = TurbineFactory.Build();
             yield return null;
 
-            int index = CopilotPanel.IndexOfComponent(_rig, "gearbox");
+            int index = _rig.IndexOfComponent("gearbox");
 
             Assert.That(index, Is.GreaterThanOrEqualTo(0));
             Assert.That(_rig.Avatars[index].ComponentId, Is.EqualTo("gearbox"));
         }
 
         [Test]
-        public void UnknownComponentAndMissingRigAreRejected()
+        public void UnknownComponentIsRejected()
         {
-            Assert.That(CopilotPanel.IndexOfComponent(null, "gearbox"), Is.EqualTo(-1));
-            Assert.That(CopilotPanel.IndexOfComponent(_rig, "reactor_core"), Is.EqualTo(-1));
-            Assert.That(CopilotPanel.IndexOfComponent(_rig, string.Empty), Is.EqualTo(-1));
+            _rig = TurbineFactory.Build();
+            Assert.That(_rig.IndexOfComponent("reactor_core"), Is.EqualTo(-1));
+            Assert.That(_rig.IndexOfComponent(string.Empty), Is.EqualTo(-1));
         }
 
         [Test]
