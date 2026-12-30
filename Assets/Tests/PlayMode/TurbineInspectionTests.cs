@@ -7,6 +7,7 @@ using Vrar.Avatar;
 using Vrar.Bootstrap;
 using Vrar.Fleet;
 using Vrar.Presentation;
+using Vrar.Telemetry;
 using Vrar.Turbine;
 
 namespace Vrar.Tests
@@ -149,6 +150,7 @@ namespace Vrar.Tests
             Assert.That(hud, Is.Not.Null);
 
             Vector3 walkingCamera = avatar.Camera.transform.position;
+            float walkingFov = avatar.Camera.fieldOfView;
             Assert.That(hud.PanelEnabled, Is.False, "the component panel is for the inspection view");
 
             Assert.That(world.Inspection.Enter("T1"), Is.True);
@@ -176,6 +178,7 @@ namespace Vrar.Tests
             Assert.That(avatar.ControlEnabled, Is.True, "Escape must give the body back");
             Assert.That(hud.PanelEnabled, Is.False);
             Assert.That(avatar.Camera.rect, Is.EqualTo(new Rect(0f, 0f, 1f, 1f)));
+            Assert.That(avatar.Camera.fieldOfView, Is.EqualTo(walkingFov));
             Assert.That(Vector3.Distance(avatar.Camera.transform.position, walkingCamera),
                 Is.LessThan(2f), "closing the view must put the camera back on the boom");
         }
@@ -233,6 +236,42 @@ namespace Vrar.Tests
             {
                 Assert.That(component.Focus, Is.EqualTo(FocusState.Normal),
                     $"{component.ComponentId} must be restored when the view closes");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EveryInspectionShotFacesTheRotorFromTheFront()
+        {
+            SiteWorldController world = Build();
+            yield return null;
+
+            TurbineRig rig = world.Turbines[0].Rig;
+            rig.Apply(new TelemetryFrame
+            {
+                turbine_id = "T1",
+                environment = new EnvironmentPayload { yaw_deg = 187f, rotor_rpm = 10f }
+            });
+            Vector3 front = rig.Rotor.forward;
+            Assert.That(Vector3.Dot(front, rig.transform.Find("DriveTrain").forward), Is.GreaterThan(0.999f));
+            world.Avatar.TeleportTo(rig.transform.position - front * 85f + Vector3.up * 2f, rig.Rotor.position);
+            Assert.That(Vector3.Dot(world.Avatar.Camera.transform.position - rig.Rotor.position, front), Is.LessThan(0f));
+
+            Assert.That(world.Inspection.Enter("T1"), Is.True);
+            Camera camera = world.Avatar.Camera;
+            Assert.That(Vector3.Dot(camera.transform.position - rig.Rotor.position, front), Is.GreaterThan(3f));
+            Assert.That(Vector3.Dot(camera.transform.forward, -front), Is.GreaterThan(0.999f));
+
+            foreach (ComponentAvatar part in rig.Avatars)
+            {
+                world.Hud.Focus.Select(part.ComponentId);
+                yield return null;
+
+                Assert.That(Vector3.Dot(camera.transform.position - rig.Rotor.position, front),
+                    Is.GreaterThan(3f), part.ComponentId);
+                Assert.That(Vector3.Dot(camera.transform.forward, -front),
+                    Is.GreaterThan(0.999f), part.ComponentId);
+                Vector3 line = (world.Inspection.LastTargetPosition - world.Inspection.LastLookPoint).normalized;
+                Assert.That(Vector3.Dot(line, front), Is.GreaterThan(0.999f), part.ComponentId);
             }
         }
 

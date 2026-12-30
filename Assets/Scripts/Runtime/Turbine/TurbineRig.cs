@@ -22,6 +22,8 @@ namespace Vrar.Turbine
         private readonly List<Transform> _blades = new List<Transform>();
 
         private Transform _rotor;
+        private Transform _driveTrain;
+        private Transform _nacelle;
         private Transform _bladeSet;
         private Quaternion[] _bladeRestRotations = Array.Empty<Quaternion>();
         private string _identityId;
@@ -39,6 +41,8 @@ namespace Vrar.Turbine
 
         private float _visualAzimuth;
         private float _visualYaw;
+        private float _targetYaw;
+        private bool _hasVisualYaw;
         private float _visualRpm = IdleRpm;
         private float _rotorCorrection;
         private bool _hasVisualAzimuth;
@@ -111,9 +115,7 @@ namespace Vrar.Turbine
             {
                 // A rig that has never seen a frame starts from whatever pose it
                 // was built in, so the first spin does not snap the blades.
-                Vector3 euler = _rotor.localEulerAngles;
-                _visualAzimuth = euler.z;
-                _visualYaw = euler.y;
+                _visualAzimuth = _rotor.localEulerAngles.z;
                 _hasVisualAzimuth = true;
             }
 
@@ -134,7 +136,13 @@ namespace Vrar.Turbine
                 _rotorCorrection -= step;
             }
 
-            _rotor.localRotation = Quaternion.Euler(0f, _visualYaw, _visualAzimuth);
+            if (_hasVisualYaw && SmoothRotor)
+            {
+                _visualYaw = Mathf.LerpAngle(_visualYaw, _targetYaw, 1f - Mathf.Exp(-3.3f * deltaTime));
+                ApplyHeadYaw();
+            }
+
+            _rotor.localRotation = Quaternion.Euler(0f, 0f, _visualAzimuth);
         }
 
         public void Assign(
@@ -174,6 +182,8 @@ namespace Vrar.Turbine
             }
 
             _rotor = FindDeep("Rotor") ?? _rotor;
+            _driveTrain = transform.Find("DriveTrain");
+            _nacelle = transform.Find("Nacelle");
             _bladeSet = FindDeep("BladeSet") ?? _bladeSet;
             TurbineIdentity identity = GetComponentInParent<TurbineIdentity>() ?? GetComponent<TurbineIdentity>();
             if (identity != null && !string.IsNullOrEmpty(identity.TurbineId))
@@ -311,12 +321,17 @@ namespace Vrar.Turbine
             // The service integrates rotor azimuth, so the visual phase lines up
             // with the once-per-rev vibration signature instead of drifting.
             float azimuth = Mathf.Repeat(frame.Signal("rotor_angle_deg"), 360f);
-            float yaw = frame.environment != null ? frame.environment.yaw_deg : 0f;
-            _visualYaw = yaw;
-
             if (frame.environment != null)
             {
+                _targetYaw = frame.environment.yaw_deg;
                 _visualRpm = Mathf.Max(0f, frame.environment.rotor_rpm);
+                if (!_hasVisualYaw || !SmoothRotor)
+                {
+                    _visualYaw = _targetYaw;
+                    ApplyHeadYaw();
+                }
+
+                _hasVisualYaw = true;
             }
 
             if (!SmoothRotor || !_hasVisualAzimuth)
@@ -342,7 +357,24 @@ namespace Vrar.Turbine
             }
 
             _hasVisualAzimuth = true;
-            _rotor.localRotation = Quaternion.Euler(0f, yaw, _visualAzimuth);
+            _rotor.localRotation = Quaternion.Euler(0f, 0f, _visualAzimuth);
+        }
+
+        private void ApplyHeadYaw()
+        {
+            // Yaw is a world heading of the complete nacelle. The shaft,
+            // drivetrain and rotor face the same way, while the blades spin
+            // about the shaft in the rotor's local space.
+            Quaternion heading = Quaternion.Euler(0f, _visualYaw, 0f);
+            if (_driveTrain != null)
+            {
+                _driveTrain.rotation = heading;
+            }
+
+            if (_nacelle != null)
+            {
+                _nacelle.rotation = heading;
+            }
         }
 
         private void ApplyBladeAttitude(TelemetryFrame frame)

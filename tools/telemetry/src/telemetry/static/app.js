@@ -36,6 +36,7 @@ const state = {
   loading: false,
   fleetLoading: false,
   injectionsLoading: false,
+  labSignalsLoading: false,
   applyingPreset: false,
   asking: false,
   answerMode: 'summary',
@@ -519,7 +520,7 @@ function renderHealth(payload) {
   const speed = session.playing ? `${session.speed}×` : 'paused';
   el.status.textContent =
     `${frame.turbine_id} · ${selectedSiteName()}  ·  ${scenarioLabel(session.scenario)}  ·  ` +
-    `t=${session.t.toFixed(1)} s  ·  ${speed}`;
+    `t=${Math.round(session.t)} s  ·  ${speed}`;
   el.status.className = 'status';
   el.dot.className = 'dot ok';
   state.error = null;
@@ -536,11 +537,11 @@ function renderHealth(payload) {
   if (el.scenarios && el.scenarios.value !== session.scenario) {
     el.scenarios.value = session.scenario;
   }
-  if (document.activeElement !== el.scrub) el.scrub.value = String(Math.min(session.t, Number(el.scrub.max)));
-  el.clock.textContent = `${session.t.toFixed(1)} s`;
+  if (document.activeElement !== el.scrub) el.scrub.value = String(Math.min(Math.round(session.t), Number(el.scrub.max)));
+  el.clock.textContent = `${Math.round(session.t)} s`;
   if (el.question) el.question.placeholder = `Ask about ${frame.turbine_id} telemetry…`;
 
-  renderLabSignals(frame);
+  if (frame.turbine_id === el.labTurbine?.value) renderLabSignals(frame);
 }
 
 // -- fleet ------------------------------------------------------------------
@@ -559,13 +560,9 @@ function renderSiteFilter() {
 
 function populateTurbineSelect() {
   if (!el.labTurbine) return;
-  const previous = state.turbineId;
+  const previous = el.labTurbine.value || state.turbineId;
   el.labTurbine.replaceChildren();
-  const sites = state.siteId
-    ? state.sites.filter((site) => site.id === state.siteId)
-    : state.sites;
-
-  for (const site of sites) {
+  for (const site of state.sites) {
     const group = document.createElement('optgroup');
     group.label = site.name;
     for (const turbineId of site.turbine_ids || []) {
@@ -682,7 +679,6 @@ function setTurbine(turbineId, { reload = true } = {}) {
   if (!target) return;
   const changed = target !== state.turbineId;
   state.turbineId = target;
-  if (el.labTurbine && el.labTurbine.value !== target) el.labTurbine.value = target;
 
   if (!changed) {
     renderFleet();
@@ -695,14 +691,10 @@ function setTurbine(turbineId, { reload = true } = {}) {
   state.historyTick = -1;
   state.events = [];
   state.eventIds = new Set();
-  state.injections = [];
-  state.injectionFingerprint = null;
   renderAlerts();
-  renderActiveInjections();
   renderFleet();
   connectEvents();
   loadEventLog();
-  loadInjections();
   if (reload) load();
 }
 
@@ -732,6 +724,22 @@ function renderLabSignals(frame) {
     item.className = 'lab-sig-pill';
     item.textContent = `${signalLabel(id)}: ${fmt(sig.measured)} ${sig.unit}`;
     el.labSignals.append(item);
+  }
+}
+
+async function loadLabSignals() {
+  const turbineId = el.labTurbine?.value;
+  if (!turbineId || turbineId === state.turbineId || state.labSignalsLoading) return;
+  state.labSignalsLoading = true;
+  try {
+    const response = await fetchRead(`/api/turbines/${encodeURIComponent(turbineId)}/state`, { cache: 'no-store' });
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (turbineId === el.labTurbine.value) renderLabSignals(payload.frame);
+  } catch (_) {
+    // Keep the last readings until the target turbine is available again.
+  } finally {
+    state.labSignalsLoading = false;
   }
 }
 
@@ -795,25 +803,30 @@ function renderActiveInjections() {
 async function loadInjections() {
   if (state.injectionsLoading) return;
   state.injectionsLoading = true;
-  const turbineId = state.turbineId;
+  const turbineId = el.labTurbine?.value;
+  if (!turbineId) {
+    state.injectionsLoading = false;
+    return;
+  }
   try {
     const response = await fetchRead(
-      `/api/inject?turbine_id=${encodeURIComponent(state.turbineId)}`,
+      `/api/inject?turbine_id=${encodeURIComponent(turbineId)}`,
       { cache: 'no-store' },
     );
     if (!response.ok) return;
     const payload = await response.json();
-    if (turbineId !== state.turbineId) return;
+    if (turbineId !== el.labTurbine.value) return;
     const injections = payload.injections || [];
     const fingerprint = JSON.stringify(injections);
-    if (state.injectionFingerprint !== null && fingerprint !== state.injectionFingerprint) {
+    const changed = fingerprint !== state.injectionFingerprint;
+    if (turbineId === state.turbineId && state.injectionFingerprint !== null && fingerprint !== state.injectionFingerprint) {
       state.history.clear();
       state.historyTick = -1;
       loadEventLog();
     }
     state.injectionFingerprint = fingerprint;
     state.injections = injections;
-    renderActiveInjections();
+    if (changed) renderActiveInjections();
   } catch (_) {
     // Keep last known injection list when polling offline.
   } finally {
@@ -871,7 +884,11 @@ async function applyPreset(presetId) {
   if (!preset) return;
 
   state.applyingPreset = true;
-  const turbineId = state.turbineId;
+  const turbineId = el.labTurbine?.value;
+  if (!turbineId) {
+    state.applyingPreset = false;
+    return;
+  }
   // Stop the poll loop during the multi-request mutation and do not proceed
   // after a failed reset/injection. This keeps both clients on one scenario.
   const post = async (url, payload) => {
@@ -954,6 +971,49 @@ function renderDiagnosis(diagnosis) {
   }
 }
 
+function renderFaultDiagnosis(assessment) {
+  if (!assessment) return;
+  el.diagnosis.hidden = false;
+
+  const section = document.createElement('section');
+  section.className = 'fault-diagnosis';
+  const heading = document.createElement('h4');
+  heading.textContent = 'Fault diagnosis';
+  section.append(heading);
+
+  const findings = assessment.findings || [];
+  if (!findings.length) {
+    const empty = document.createElement('p');
+    empty.textContent = 'No fault pattern matches the current usable readings.';
+    section.append(empty);
+  }
+  for (const finding of findings) {
+    const card = document.createElement('div');
+    card.className = 'fault-finding';
+    const title = document.createElement('strong');
+    title.textContent = `${finding.component} · ${finding.title}`;
+    const list = document.createElement('ul');
+    for (const evidence of finding.evidence) {
+      const item = document.createElement('li');
+      item.textContent = `${signalLabel(evidence.signal)}: ${fmt(evidence.value)} ${evidence.unit} (warning ${fmt(evidence.warning)} ${evidence.unit})`;
+      list.append(item);
+    }
+    card.append(title, list);
+    section.append(card);
+  }
+  if (assessment.suspect_sensors?.length) {
+    const sensors = document.createElement('p');
+    sensors.textContent = `Suspect readings excluded: ${assessment.suspect_sensors.map(signalLabel).join(', ')}.`;
+    section.append(sensors);
+  }
+  if (findings.length) {
+    const note = document.createElement('p');
+    note.textContent = 'Possible causes based on the current readings. Further inspection is needed to confirm them.';
+    section.append(note);
+  }
+  el.diagnosis.append(section);
+}
+
 function renderTools(tools) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   el.tools.hidden = !hasTools;
@@ -1029,7 +1089,7 @@ function renderAssistant(payload) {
   const context = document.createElement('div');
   context.className = 'grounded-context';
   context.textContent =
-    `${scenarioLabel(payload.scenario)} · t=${Number(payload.t).toFixed(1)} s` +
+    `${payload.turbine_id} · ${scenarioLabel(payload.scenario)} · t=${Number(payload.t).toFixed(1)} s` +
     (payload.worst ? ` · worst ${payload.worst.label}` : '') +
     ` · ${payload.source === 'llm' ? 'LLM' : 'rules'}`;
 
@@ -1059,6 +1119,8 @@ function renderAssistant(payload) {
     el.steps.hidden = true;
     el.disclaimer.hidden = true;
   }
+
+  renderFaultDiagnosis(payload.fault_diagnosis);
 
   applyActions(payload.actions);
 }
@@ -1093,7 +1155,7 @@ async function ask(mode) {
     const response = await fetch('/api/assistant', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, mode: answerMode }),
+      body: JSON.stringify({ question, mode: answerMode, turbine_id: state.turbineId }),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     renderAssistant(await response.json());
@@ -1211,7 +1273,7 @@ if (el.speed) {
 
 el.scrub.addEventListener('pointerdown', () => { state.scrubbing = true; });
 el.scrub.addEventListener('input', () => {
-  el.clock.textContent = `${Number(el.scrub.value).toFixed(1)} s`;
+  el.clock.textContent = `${el.scrub.value} s`;
 });
 el.scrub.addEventListener('change', () => {
   state.scrubbing = false;
@@ -1258,10 +1320,10 @@ if (el.fleetRows) {
 
 if (el.fleetSite) {
   el.fleetSite.addEventListener('change', () => {
-    const previous = state.turbineId;
     state.siteId = el.fleetSite.value;
-    const selected = populateTurbineSelect();
-    if (selected && selected !== previous) setTurbine(selected);
+    const site = state.sites.find((item) => item.id === state.siteId);
+    const selected = site && !site.turbine_ids.includes(state.turbineId) ? site.turbine_ids[0] : null;
+    if (selected) setTurbine(selected);
     else renderFleet();
     loadFleet();
   });
@@ -1275,7 +1337,14 @@ if (el.fleetSort) {
 }
 
 if (el.labTurbine) {
-  el.labTurbine.addEventListener('change', () => setTurbine(el.labTurbine.value));
+  el.labTurbine.addEventListener('change', () => {
+    state.injections = [];
+    state.injectionFingerprint = null;
+    renderActiveInjections();
+    el.labSignals?.replaceChildren();
+    setTurbine(el.labTurbine.value);
+    loadInjections();
+  });
 }
 
 el.presets.addEventListener('click', (event) => {
@@ -1329,7 +1398,7 @@ if (el.labForm) {
       params.signal = el.labSignal.value;
     }
     const body = {
-      turbine_id: state.turbineId,
+      turbine_id: el.labTurbine.value,
       type,
       severity: Number(el.labSeverity.value),
       onset_asset_h: el.labOnsetNow.checked ? 'now' : Number(el.labOnsetH.value || 0),
@@ -1339,6 +1408,7 @@ if (el.labForm) {
       },
       params,
     };
+    if (!body.turbine_id) return;
     try {
       const response = await fetch('/api/inject', {
         method: 'POST',
@@ -1380,11 +1450,13 @@ if (el.labActive) {
 
 if (el.labReset) {
   el.labReset.addEventListener('click', async () => {
+    const turbineId = el.labTurbine?.value;
+    if (!turbineId) return;
     try {
       const response = await fetch('/api/inject/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ turbine_id: state.turbineId, reset_t: false }),
+        body: JSON.stringify({ turbine_id: turbineId, reset_t: false }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       state.history.clear();
@@ -1460,12 +1532,11 @@ async function boot() {
   loadScenarios();
   loadCatalog();
   await loadSites();
-  const firstTurbine = populateTurbineSelect();
-  if (firstTurbine) state.turbineId = firstTurbine;
 
   connectEvents();
   loadEventLog();
   loadInjections();
+  loadLabSignals();
   loadFleet();
   load();
 }
@@ -1476,4 +1547,5 @@ setInterval(() => {
   load();
   loadFleet();
   loadInjections();
+  loadLabSignals();
 }, POLL_MS);

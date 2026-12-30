@@ -31,6 +31,7 @@ namespace Vrar.Presentation
         private float _pitch;
 
         private bool _autoFlying;
+        private bool _inspecting;
         private Vector3 _autoPosition;
         private Vector3 _autoLookAt;
 
@@ -60,7 +61,7 @@ namespace Vrar.Presentation
             return new CameraPose
             {
                 Position = transform.position,
-                LookAt = transform.position + transform.rotation * Vector3.forward * 100f
+                LookAt = EyePosition + (_head != null ? _head.forward : transform.forward) * 100f
             };
         }
 
@@ -79,6 +80,22 @@ namespace Vrar.Presentation
         public void EndAutoFly()
         {
             _autoFlying = false;
+        }
+
+        internal void SetInspectionPose(Vector3 eye, Vector3 forward)
+        {
+            _inspecting = true;
+            _autoFlying = false;
+            _lookDelta = Vector2.zero;
+            _pitch = -Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+            _yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+            transform.SetPositionAndRotation(eye - Vector3.up * _height, Quaternion.Euler(0f, _yaw, 0f));
+            _head.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+        }
+
+        internal void EndInspectionPose()
+        {
+            _inspecting = false;
         }
 
         /// <summary>A camera position and the point it is aimed at.</summary>
@@ -118,7 +135,7 @@ namespace Vrar.Presentation
 
         private void Update()
         {
-            if (BackendDialog.IsOpen)
+            if (_inspecting || BackendDialog.IsOpen)
             {
                 return;
             }

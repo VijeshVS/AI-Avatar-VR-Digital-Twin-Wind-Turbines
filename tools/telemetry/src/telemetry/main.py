@@ -40,7 +40,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import copilot
+from . import copilot, diagnosis
 from . import health as health_mod
 from . import injection as injection_mod
 from . import prognosis as prognosis_mod
@@ -151,6 +151,7 @@ class AssistantRequest(BaseModel):
     scenario: str | None = Field(
         default=None, description="Optional scenario id; defaults to the active one"
     )
+    turbine_id: str = Field(default=DEFAULT_TURBINE_ID, description="Turbine to assess")
 
 
 class ProgressionRequest(BaseModel):
@@ -611,7 +612,7 @@ def assistant(request: AssistantRequest) -> dict[str, object]:
         if elapsed is None:
             elapsed = state.current_elapsed()
 
-        frame = frame_at(elapsed, request.scenario)
+        frame = frame_at(elapsed, request.scenario, _require_turbine(request.turbine_id))
         estimate = prognosis_mod.estimate(
             frame.elapsed_s,
             frame.scenario,
@@ -634,6 +635,8 @@ def assistant(request: AssistantRequest) -> dict[str, object]:
     worst = min(frame.components, key=lambda c: c.health, default=None)
     payload.update(
         {
+            "fault_diagnosis": diagnosis.assess(frame, current),
+            "turbine_id": frame.turbine_id,
             "t": round(frame.elapsed_s, 1),
             "scenario": frame.scenario,
             "worst": None

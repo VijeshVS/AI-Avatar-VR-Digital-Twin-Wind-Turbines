@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from . import health as health_mod
+from . import diagnosis as diagnosis_mod
 from . import procedures
 from . import prognosis as prognosis_mod
 from . import simulation
@@ -76,6 +77,7 @@ Rules:
 - Be concrete: name the component, its health percentage, and its dominant factor.
 - If band is "unknown", say there is not enough history yet instead of guessing a date.
 - If predictions contains a days range, quote that range; never compute a new one.
+- Suggest a possible fault cause only when it appears in fault_diagnosis.
 - Answer in at most three sentences of plain prose. No markdown, no bullet lists.
 - End with exactly one recommended next action.
 - Reply with JSON only, in this shape:
@@ -218,6 +220,7 @@ def build_context(
         },
         "components": components,
         "predictions": _prediction_context(predictions),
+        "fault_diagnosis": diagnosis_mod.assess(frame, predictions),
         "available_scenarios": list(simulation.SCENARIOS),
         "recommendation": health_mod.maintenance_recommendation(
             min(frame.components, key=lambda c: c.health, default=None)

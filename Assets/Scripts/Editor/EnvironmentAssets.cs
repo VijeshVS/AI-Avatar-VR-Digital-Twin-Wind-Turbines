@@ -235,14 +235,14 @@ namespace Vrar.EditorTools
 
             RenderSettings.skybox = material;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.48f, 0.55f, 0.64f);
-            RenderSettings.ambientEquatorColor = new Color(0.32f, 0.34f, 0.33f);
-            RenderSettings.ambientGroundColor = new Color(0.15f, 0.16f, 0.15f);
+            RenderSettings.ambientSkyColor = new Color(0.46f, 0.58f, 0.72f);
+            RenderSettings.ambientEquatorColor = new Color(0.34f, 0.37f, 0.36f);
+            RenderSettings.ambientGroundColor = new Color(0.15f, 0.17f, 0.15f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogStartDistance = 320f;
-            RenderSettings.fogEndDistance = 1500f;
-            RenderSettings.fogColor = new Color(0.62f, 0.70f, 0.80f);
+            RenderSettings.fogStartDistance = 360f;
+            RenderSettings.fogEndDistance = 1700f;
+            RenderSettings.fogColor = new Color(0.68f, 0.76f, 0.85f);
         }
 
         /// <summary>Terrain, props and sky, in that order.</summary>
@@ -297,6 +297,12 @@ namespace Vrar.EditorTools
 
         private static Material BuildSkyMaterial()
         {
+            Shader procedural = Shader.Find(Environment.EnvironmentMaterials.ProceduralSkyShaderName);
+            if (procedural != null)
+            {
+                return new Material(procedural) { name = "EnvironmentSky" };
+            }
+
             var sky = AssetDatabase.LoadAssetAtPath<Texture2D>(SkyPath);
             Shader shader = Shader.Find("Skybox/Panoramic");
             if (sky == null || shader == null)

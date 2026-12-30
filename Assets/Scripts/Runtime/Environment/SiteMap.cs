@@ -5,31 +5,23 @@ using Vrar.Fleet;
 namespace Vrar.Environment
 {
     /// <summary>
-    /// Bakes a top-down, satellite-style image of a site's generated terrain.
-    ///
-    /// The minimap used to be a flat plate with a handful of dots on it. This
-    /// samples the same height and layer functions the terrain mesh is built
-    /// from, shades the slopes from a north-west sun, and tints the grass with
-    /// the same fbm noise that decides where the conifers grow, so the map shows
-    /// the place the operator is standing in rather than a schematic.
-    ///
-    /// One texture per site, built once when the panel first draws.
+    /// Bakes an aerial-style map using the site's terrain and planted trees.
     /// </summary>
     public static class SiteMap
     {
         /// <summary>
-        /// Pixels per side. The map is drawn at roughly 380 px, so 448 keeps the
-        /// ridges crisp without making the one-off bake noticeable.
+        /// Pixels per side. Keeping this above the rendered map size keeps
+        /// contours, pads and grid lines crisp across high-DPI displays.
         /// </summary>
-        private const int Resolution = 448;
+        private const int Resolution = 512;
 
         /// <summary>
-        /// Render the terrain square into an RGBA texture.
+        /// Render the terrain square into an opaque RGBA texture.
         /// </summary>
         /// <param name="center">World x/z centre of the terrain square.</param>
         /// <param name="extent">Half the side of the terrain square, in metres.</param>
         public static Texture2D Build(SiteInfo site, IReadOnlyList<Vector2> turbines,
-            Vector2 center, float extent)
+            Vector2 center, float extent, IReadOnlyList<Vector3> trees = null)
         {
             int n = Resolution;
             extent = Mathf.Max(60f, extent);
@@ -54,9 +46,8 @@ namespace Vrar.Environment
             }
 
             float heightRange = Mathf.Max(1f, maxHeight - minHeight);
-
             var pixels = new Color32[n * n];
-            var light = new Vector3(-0.55f, 0.75f, -0.36f).normalized;
+            var light = new Vector3(-0.55f, 0.72f, -0.42f).normalized;
 
             for (int y = 0; y < n; y++)
             {
@@ -77,55 +68,71 @@ namespace Vrar.Environment
                     float slope = Mathf.Sqrt(dx * dx + dz * dz);
 
                     var normal = new Vector3(-dx, 1f, -dz).normalized;
-                    float shade = Mathf.Lerp(0.35f, 1.35f,
-                        Mathf.Clamp01(Vector3.Dot(normal, light)));
+                    float ndl = Mathf.Clamp01(Vector3.Dot(normal, light));
+                    float shade = Mathf.Lerp(0.66f, 1.25f, ndl);
 
                     float pad = SiteTerrain.NearestPadDistance(turbines, wx, z);
-                    float rock = Mathf.InverseLerp(0.24f, 0.58f, slope);
-                    float bare = Mathf.InverseLerp(SiteTerrain.PadRadius * 1.4f,
+                    float rock = Mathf.InverseLerp(0.24f, 0.56f, slope);
+                    float bare = Mathf.InverseLerp(SiteTerrain.PadRadius * 1.45f,
                         SiteTerrain.PadRadius * 0.82f, pad);
-                    float dirt = Mathf.Clamp01(bare - rock * 0.6f);
+                    float dirt = Mathf.Clamp01(bare - rock * 0.55f);
                     float grass = Mathf.Clamp01(1f - rock - dirt);
 
-                    // Normalise the elevation so the ridge reads even when the
-                    // site only rolls a few metres.
+                    // Natural earth tones retain the actual site's height and pad shapes.
                     float elevation = Mathf.Clamp01((heights[index] - minHeight) / heightRange);
                     Color grassColour = elevation < 0.5f
-                        ? Color.Lerp(new Color(0.17f, 0.26f, 0.12f),
-                            new Color(0.30f, 0.38f, 0.18f), elevation * 2f)
-                        : Color.Lerp(new Color(0.30f, 0.38f, 0.18f),
-                            new Color(0.44f, 0.45f, 0.28f), (elevation - 0.5f) * 2f);
+                        ? Color.Lerp(new Color(0.18f, 0.25f, 0.15f),
+                            new Color(0.29f, 0.36f, 0.21f), elevation * 2f)
+                        : Color.Lerp(new Color(0.29f, 0.36f, 0.21f),
+                            new Color(0.38f, 0.41f, 0.27f), (elevation - 0.5f) * 2f);
 
                     Color colour = grassColour * grass
-                                   + new Color(0.47f, 0.46f, 0.43f) * rock
-                                   + new Color(0.42f, 0.36f, 0.26f) * dirt;
+                                   + new Color(0.39f, 0.39f, 0.34f) * rock
+                                   + new Color(0.39f, 0.34f, 0.26f) * dirt;
 
-                    // Pale meadow patches break up the uniform green the way
-                    // pasture does from the air.
+                    // Subtle meadow variation so broad slopes retain organic texture.
                     float meadow = Mathf.Clamp01(
-                        (SiteTerrain.Fbm(wx * 0.0042f - 8.7f, z * 0.0042f + 3.2f, 2) - 0.46f) * 3f);
-                    colour = Color.Lerp(colour, new Color(0.43f, 0.47f, 0.24f),
-                        meadow * 0.32f * grass);
+                        (SiteTerrain.Fbm(wx * 0.0042f - 8.7f, z * 0.0042f + 3.2f, 2) - 0.45f) * 2.8f);
+                    colour = Color.Lerp(colour, new Color(0.36f, 0.42f, 0.24f),
+                        meadow * 0.35f * grass);
 
-                    // Darker patches where the conifer scatter would accept a
-                    // tree: same grass/slope rule, different noise offset.
+                    // Darker conifer pockets matching the world's forest scatter rules.
                     float forest = SiteTerrain.Fbm(wx * 0.0075f + 11.3f, z * 0.0075f - 6.1f, 3);
-                    float canopy = Mathf.Clamp01((forest - 0.48f) * 4f)
+                    float canopy = Mathf.Clamp01((forest - 0.48f) * 3.8f)
                                    * grass
                                    * (1f - Mathf.InverseLerp(0.22f, 0.42f, slope))
                                    * Mathf.InverseLerp(SiteTerrain.PadRadius * 0.9f,
                                        SiteTerrain.PadRadius * 1.6f, pad);
-                    colour = Color.Lerp(colour, new Color(0.11f, 0.19f, 0.10f), canopy * 0.8f);
+                    colour = Color.Lerp(colour, new Color(0.12f, 0.20f, 0.13f), canopy * 0.48f);
 
-                    // The flattened foundation pads read as sandy clearings.
-                    float clearing = 1f - Mathf.InverseLerp(SiteTerrain.PadRadius * 0.7f,
-                        SiteTerrain.PadRadius * 1.5f, pad);
-                    colour = Color.Lerp(colour, new Color(0.48f, 0.42f, 0.31f), clearing * 0.55f);
+                    // Cleared turbine pad with a subtle crisp gravel apron ring.
+                    float clearing = 1f - Mathf.InverseLerp(SiteTerrain.PadRadius * 0.65f,
+                        SiteTerrain.PadRadius * 1.35f, pad);
+                    colour = Color.Lerp(colour, new Color(0.43f, 0.41f, 0.35f), clearing * 0.56f);
 
-                    float grain = 0.93f + 0.14f * SiteTerrain.ValueNoise(wx * 0.75f, z * 0.75f);
+                    float grain = 0.95f + 0.10f * SiteTerrain.ValueNoise(wx * 0.6f, z * 0.6f);
                     colour *= shade * grain;
+
                     colour.a = 1f;
                     pixels[index] = colour;
+                }
+            }
+
+            if (trees != null)
+            {
+                foreach (Vector3 tree in trees)
+                {
+                    int x = Mathf.FloorToInt((tree.x - (center.x - extent)) / cell);
+                    int y = Mathf.FloorToInt((tree.z - (center.y - extent)) / cell);
+                    if (x < 1 || x >= n - 1 || y < 1 || y >= n - 1)
+                    {
+                        continue;
+                    }
+
+                    int index = y * n + x;
+                    pixels[index - n + 1] = Color.Lerp(pixels[index - n + 1], Color.black, 0.32f);
+                    pixels[index] = Color.Lerp(pixels[index], new Color(0.08f, 0.17f, 0.09f), 0.85f);
+                    pixels[index + n] = Color.Lerp(pixels[index + n], new Color(0.28f, 0.36f, 0.18f), 0.4f);
                 }
             }
 
@@ -140,5 +147,6 @@ namespace Vrar.Environment
             texture.Apply(false, false);
             return texture;
         }
+
     }
 }
