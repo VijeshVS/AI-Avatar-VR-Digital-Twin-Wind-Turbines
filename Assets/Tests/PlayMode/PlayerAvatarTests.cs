@@ -158,6 +158,44 @@ namespace Vrar.Tests
             Assert.That(skin.enabled, Is.True, "V again must bring the operator back");
         }
 
+        [Test]
+        public void DroneAcceleratesAndBrakesProgressively()
+        {
+            PlayerAvatar avatar = Create();
+            avatar.SetDroneMode(true);
+
+            // Drive the same flight step as Update without relying on editor-window focus.
+            MethodInfo method = typeof(PlayerAvatar).GetMethod("Fly", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+            var fly = (System.Action<Vector2, float>)method.CreateDelegate(typeof(System.Action<Vector2, float>), avatar);
+            const float dt = 1f / 60f;
+            float Advance(Vector2 input)
+            {
+                Vector3 previous = avatar.Feet;
+                fly(input, dt);
+                return Vector3.Distance(avatar.Feet, previous) / dt;
+            }
+
+            float first = Advance(Vector2.up);
+            float cruise = first;
+            for (int i = 0; i < 35; i++)
+            {
+                cruise = Advance(Vector2.up);
+            }
+
+            Assert.That(first, Is.InRange(0.1f, 10f));
+            Assert.That(cruise, Is.GreaterThan(first + 6f));
+            Assert.That(Advance(Vector2.zero), Is.InRange(cruise * 0.5f, cruise * 0.98f));
+
+            float speed = cruise;
+            for (int i = 0; i < 45; i++)
+            {
+                speed = Advance(Vector2.zero);
+            }
+
+            Assert.That(speed, Is.LessThan(0.5f));
+        }
+
         [UnityTest]
         public IEnumerator DroneModeChasesTheHullFromBehind()
         {

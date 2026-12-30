@@ -41,6 +41,9 @@ namespace Vrar.Environment
         private Transform[] _legs = new Transform[4];
         private Transform _head;
         private Vector3 _bodyRest;
+        private Vector3 _headRest;
+        private float _speed;
+        private float _gait;
         private State _state;
         private Vector3 _target;
         private float _stateTimer;
@@ -96,6 +99,7 @@ namespace Vrar.Environment
             animal._footprint = FootprintRadius * scale;
             animal.Ground = ground ?? MvpGround.Instance;
             animal.BuildBody(bodyColour);
+            animal._headRest = animal._head.localPosition;
 
             // Solid to the operator: without this the player walks straight
             // through a cow. The capsule follows the body — long along the
@@ -130,73 +134,65 @@ namespace Vrar.Environment
         {
             float deltaTime = Time.deltaTime;
 
-            // A grazing animal lowers its head; the blend is what stops the
-            // switch between states from snapping.
-            _grazeAmount = Mathf.MoveTowards(_grazeAmount, _state == State.Graze ? 1f : 0f, deltaTime * 1.6f);
+            Vector3 previous = transform.position;
+            float targetSpeed = UpdateWander(deltaTime);
+            _speed = Mathf.MoveTowards(_speed, targetSpeed, _walkSpeed * 2.2f * deltaTime);
+            if (_speed > 0f)
+            {
+                transform.position += transform.forward * (_speed * deltaTime);
+                Reground();
+            }
 
-            float speed = _state == State.Walk ? _walkSpeed : 0f;
-            MoveTowardsTarget(deltaTime, speed);
-            Animate(deltaTime, speed);
+            Vector3 movement = transform.position - previous;
+            float distance = new Vector2(movement.x, movement.z).magnitude;
+            Animate(deltaTime, distance);
         }
 
         private void ResetWander(int seed)
         {
-            var random = new System.Random(seed * 7919 + 13);
+            _random = new System.Random(seed * 7919 + 13);
             _state = State.Graze;
-            _stateTimer = 1.5f + (float)random.NextDouble() * 5f;
+            _stateTimer = 1.5f + (float)_random.NextDouble() * 5f;
+            _legPhase = (float)_random.NextDouble() * 2f * Mathf.PI;
             _target = transform.position;
         }
 
-        private void MoveTowardsTarget(float deltaTime, float speed)
+        private float UpdateWander(float deltaTime)
         {
             if (_state == State.Walk)
             {
-                Vector3 flat = target3D() - transform.position;
-                flat.y = 0f;
-                float distance = flat.magnitude;
-
-                if (distance < 1.5f)
+                Vector3 offset = _target - transform.position;
+                offset.y = 0f;
+                float distance = offset.magnitude;
+                if (distance < 0.7f)
                 {
                     _state = State.Graze;
                     _stateTimer = 2f + (float)_random.NextDouble() * 7f;
-                    return;
+                    return 0f;
                 }
 
-                Vector3 direction = flat / distance;
-                Vector3 heading = transform.forward;
-                heading.y = 0f;
-                heading.Normalize();
-
-                float turn = Vector3.SignedAngle(heading, direction, Vector3.up);
-                transform.Rotate(0f, Mathf.Clamp(turn, -1f, 1f) * _turnRate * deltaTime, 0f);
-
-                transform.position += transform.forward * speed * deltaTime;
-                transform.position = new Vector3(
-                    transform.position.x,
-                    Ground.HeightAt(transform.position.x, transform.position.z),
-                    transform.position.z);
-                return;
+                Quaternion desired = Quaternion.LookRotation(offset / distance, Vector3.up);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, desired, _turnRate * deltaTime);
+                float facing = Mathf.Clamp01(Vector3.Dot(transform.forward, offset / distance));
+                float approach = Mathf.SmoothStep(0.32f, 1f, Mathf.InverseLerp(0.7f, 3.5f, distance));
+                return _walkSpeed * Mathf.Lerp(0.12f, 1f, facing * facing) * approach;
             }
 
             _stateTimer -= deltaTime;
             if (_stateTimer > 0f)
             {
-                return;
+                return 0f;
             }
 
-            // Pick a new spot inside the herd's home range and walk to it. A
-            // grazing herd drifts slowly around its range rather than pacing.
             float angle = (float)_random.NextDouble() * Mathf.PI * 2f;
             float radius = Mathf.Sqrt((float)_random.NextDouble()) * _homeRadius;
             _target = new Vector3(
                 _home.x + Mathf.Cos(angle) * radius,
                 0f,
                 _home.z + Mathf.Sin(angle) * radius);
-            _target.y = Ground.HeightAt(_target.x, _target.z);
             _state = State.Walk;
+            return 0f;
         }
-
-        private Vector3 target3D() => new Vector3(_target.x, transform.position.y, _target.z);
 
         #region Crowd constraints
 
@@ -288,16 +284,16 @@ namespace Vrar.Environment
 
         #endregion
 
-        /// <summary>
-        /// Diagonal gait — the front-left and rear-right legs swing together,
-        /// which is what a quadruped actually does. Phase is driven by distance
-        /// travelled rather than time, so the feet do not skate when the animal
-        /// changes speed.
-        /// </summary>
-        private void Animate(float deltaTime, float speed)
+        private void Animate(float deltaTime, float travelled)
         {
-            _legPhase += deltaTime * speed * 2.6f;
+            float stride = Mathf.Max(0.68f * transform.lossyScale.y, 0.1f);
+            _legPhase = Mathf.Repeat(_legPhase + travelled / stride * 2f * Mathf.PI, 2f * Mathf.PI);
 
+            float blend = 1f - Mathf.Exp(-6f * deltaTime);
+            _gait = Mathf.Lerp(_gait, Mathf.Clamp01(_speed / _walkSpeed), blend);
+            _grazeAmount = Mathf.Lerp(_grazeAmount, _state == State.Graze ? 1f - _gait : 0f, blend * 0.62f);
+
+            // Hind foot, same-side front foot, then the other side.
             for (int i = 0; i < _legs.Length; i++)
             {
                 if (_legs[i] == null)
@@ -305,29 +301,24 @@ namespace Vrar.Environment
                     continue;
                 }
 
-                // Diagonal pairs share a phase; the pairs are half a cycle apart.
-                float offset = i is 0 or 3 ? 0f : Mathf.PI;
-                float swing = Mathf.Sin(_legPhase + offset) * 26f;
+                float phase = _legPhase + (i < 2 ? Mathf.PI * 0.5f : 0f) + (i % 2) * Mathf.PI;
+                float swing = Mathf.Sin(phase) * 24f * _gait;
                 _legs[i].localRotation = Quaternion.Euler(swing, 0f, 0f);
             }
 
             if (_bodyRest != Vector3.zero)
             {
-                // Vertical bob at twice the stride, plus a graze dip.
-                float bob = Mathf.Sin(_legPhase * 2f) * 0.035f * Mathf.Clamp01(speed);
-                var body = transform.GetChild(0);
-                if (body != null)
-                {
-                    body.localPosition = _bodyRest +
-                                        new Vector3(0f, bob - _grazeAmount * 0.35f, 0f);
-                }
+                float bob = Mathf.Sin(_legPhase * 2f) * 0.022f * _gait;
+                transform.GetChild(0).localPosition = _bodyRest + Vector3.up * bob;
             }
 
             if (_head != null)
             {
-                float target = Mathf.Lerp(0f, 52f, _grazeAmount);
-                _head.localRotation = Quaternion.Euler(
-                    Mathf.LerpAngle(_head.localEulerAngles.x, target, deltaTime * 3f), 0f, 0f);
+                float rootPhase = Time.time * 3.1f + _seed * 0.73f;
+                float pitch = _grazeAmount * (65f + Mathf.Sin(rootPhase) * 2.5f) +
+                    Mathf.Sin(_legPhase) * _gait * 3f;
+                _head.localPosition = _headRest + new Vector3(0f, -0.16f, 0.11f) * _grazeAmount;
+                _head.localRotation = Quaternion.Euler(pitch, Mathf.Sin(rootPhase * 0.36f) * _grazeAmount * 7f, 0f);
             }
         }
 

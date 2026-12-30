@@ -175,6 +175,12 @@ namespace Vrar.Presentation
         private float _airBlend;
         private float _landing;
         private Vector3 _horizontal;
+        private Vector3 _flightVelocity;
+        private float _planarSpeed;
+        private float _walkWeight;
+        private float _runWeight;
+        private float _droneTilt;
+        private float _droneBank;
         private float _verticalVelocity;
         private bool _drone;
         private GameObject _droneBody;
@@ -202,8 +208,8 @@ namespace Vrar.Presentation
         /// <summary>True while the feet are on the ground, not while flying.</summary>
         public bool IsGrounded => _controller != null && (_grounded || _controller.isGrounded);
 
-        /// <summary>Horizontal speed the walk is asking for, in metres per second.</summary>
-        public float PlanarSpeed => new Vector2(_horizontal.x, _horizontal.z).magnitude;
+        /// <summary>Horizontal speed measured after the controller has moved, in metres per second.</summary>
+        public float PlanarSpeed => _planarSpeed;
 
         /// <summary>
         /// Current vertical speed. Positive means rising, which is what tells a
@@ -712,7 +718,7 @@ namespace Vrar.Presentation
                 return;
             }
 
-            float speed = _drone ? 0f : _horizontal.magnitude;
+            float speed = _drone ? 0f : _planarSpeed;
             float runSpeed = _walkSpeed * _runMultiplier;
 
             float walkWeight;
@@ -738,14 +744,17 @@ namespace Vrar.Presentation
                 runWeight *= fade;
             }
 
-            _mixer.SetInputWeight(0, Mathf.Clamp01(1f - walkWeight - runWeight));
-            _mixer.SetInputWeight(1, walkWeight);
-            _mixer.SetInputWeight(2, runWeight);
+            float blend = 1f - Mathf.Exp(-13f * Time.deltaTime);
+            _walkWeight = Mathf.Lerp(_walkWeight, walkWeight, blend);
+            _runWeight = Mathf.Lerp(_runWeight, runWeight, blend);
+            _mixer.SetInputWeight(0, Mathf.Clamp01(1f - _walkWeight - _runWeight));
+            _mixer.SetInputWeight(1, _walkWeight);
+            _mixer.SetInputWeight(2, _runWeight);
 
             // Play the clips faster or slower than authored to keep the feet under
             // the body: the walk covers about 1.5 m/s, the run about 4.5 m/s.
-            _walkPlayable.SetSpeed(Mathf.Clamp(speed / 1.5f, 0.65f, 1.9f));
-            _runPlayable.SetSpeed(Mathf.Clamp(speed / 4.5f, 0.7f, 1.8f));
+            _walkPlayable.SetSpeed(Mathf.Clamp(speed / _walkSpeed, 0.45f, 1.36f));
+            _runPlayable.SetSpeed(Mathf.Clamp(speed / runSpeed, 0.55f, 1.38f));
         }
 
         private void ShowBody(bool show)
@@ -776,6 +785,8 @@ namespace Vrar.Presentation
             if (BackendDialog.IsOpen)
             {
                 _horizontal = Vector3.zero;
+                _flightVelocity = Vector3.zero;
+                _planarSpeed = 0f;
                 UpdateAnimation();
                 return;
             }
@@ -795,7 +806,12 @@ namespace Vrar.Presentation
                 // camera transform: PlaceCamera would drag the lens back to the
                 // boom every frame the inspection view tried to fly.
                 _horizontal = Vector3.zero;
-                Walk(Vector2.zero);
+                _planarSpeed = 0f;
+                if (!_drone)
+                {
+                    Walk(Vector2.zero);
+                }
+
                 TrackJump(Time.deltaTime);
                 UpdateAnimation();
                 return;
@@ -814,16 +830,20 @@ namespace Vrar.Presentation
                 _pitch = Mathf.Clamp(_pitch - look.y, -84f, 84f);
             }
 
+            float dt = Time.deltaTime;
+            Vector3 previous = transform.position;
             if (_drone)
             {
-                Fly(move, Time.deltaTime);
+                Fly(move, dt);
             }
             else
             {
                 Walk(move);
             }
 
-            TrackJump(Time.deltaTime);
+            Vector3 displacement = transform.position - previous;
+            _planarSpeed = dt > 0f ? new Vector2(displacement.x, displacement.z).magnitude / dt : 0f;
+            TrackJump(dt);
             UpdateAnimation();
             PlaceCamera(immediate: false);
         }
@@ -997,6 +1017,8 @@ namespace Vrar.Presentation
             if (!enabled)
             {
                 _horizontal = Vector3.zero;
+                _flightVelocity = Vector3.zero;
+                _planarSpeed = 0f;
                 _verticalVelocity = 0f;
                 SetCursorCaptured(false);
                 UpdateAnimation();
@@ -1053,16 +1075,14 @@ namespace Vrar.Presentation
 
             if (Pressed(keyboard.vKey))
             {
-                _drone = !_drone;
-                if (!_drone)
+                if (_drone)
                 {
                     // Landed again: drop the nose so the horizon is somewhere the
                     // operator can aim at rather than at their own feet.
                     _pitch = Mathf.Max(_pitch, -12f);
-                    _horizontal = Vector3.zero;
                 }
 
-                ApplyBodyMode();
+                SetDroneMode(!_drone);
             }
         }
 
@@ -1139,8 +1159,8 @@ namespace Vrar.Presentation
             float speed = _walkSpeed *
                 (keyboard != null && keyboard.leftShiftKey.isPressed ? _runMultiplier : 1f);
             Vector3 target = Quaternion.Euler(0f, _yaw, 0f) * new Vector3(move.x, 0f, move.y) * speed;
-            float blend = 1f - Mathf.Exp(-_acceleration * Time.deltaTime);
-            _horizontal = Vector3.Lerp(_horizontal, target, blend);
+            float response = move.sqrMagnitude > 0.001f ? _acceleration * 0.62f : _acceleration * 0.90f;
+            _horizontal = Vector3.Lerp(_horizontal, target, 1f - Mathf.Exp(-response * Time.deltaTime));
 
             if (_controlEnabled && grounded && keyboard != null && Pressed(keyboard.spaceKey))
             {
@@ -1203,15 +1223,26 @@ namespace Vrar.Presentation
 
             // Boost is for covering ground: it multiplies the horizontal leg only,
             // so Shift never turns a tap of Option into a rocket climb.
-            Vector3 planar = Quaternion.Euler(0f, _yaw, 0f) * new Vector3(move.x, 0f, move.y);
-            Vector3 step = planar.sqrMagnitude > 0.0001f
-                ? planar.normalized * (_droneSpeed * (boost ? _droneBoost : 1f))
-                : Vector3.zero;
-            step += Vector3.up * (lift * _droneSpeed);
+            Quaternion heading = Quaternion.Euler(0f, _yaw, 0f);
+            float cruise = _droneSpeed * (boost ? _droneBoost : 1f);
+            Vector3 planar = heading * Vector3.ClampMagnitude(new Vector3(move.x, 0f, move.y), 1f) * cruise;
+            Vector3 target = planar + Vector3.up * (Mathf.Clamp(lift, -1f, 1f) * _droneSpeed);
+            float response = target.sqrMagnitude > 0.0001f ? 4.5f : 6.8f;
+            _flightVelocity = Vector3.Lerp(_flightVelocity, target, 1f - Mathf.Exp(-response * dt));
 
-            if (step.sqrMagnitude > 0.0001f)
+            if (_flightVelocity.sqrMagnitude > 0.0001f)
             {
-                _controller.Move(step * dt);
+                CollisionFlags collision = _controller.Move(_flightVelocity * dt);
+                if ((collision & CollisionFlags.Sides) != 0)
+                {
+                    _flightVelocity.x = _controller.velocity.x;
+                    _flightVelocity.z = _controller.velocity.z;
+                }
+
+                if ((collision & (CollisionFlags.Above | CollisionFlags.Below)) != 0)
+                {
+                    _flightVelocity.y = 0f;
+                }
             }
 
             // A drone cruises over the ground rather than through it: holding one
@@ -1230,16 +1261,16 @@ namespace Vrar.Presentation
                 }
             }
 
-            // A drone that holds perfectly still reads as a prop welded to the
-            // camera; a finger's width of bob is enough to sell the hover.
             if (_droneBody != null)
             {
+                Vector3 localSpeed = Quaternion.Inverse(heading) * _flightVelocity / _droneSpeed;
+                float blend = 1f - Mathf.Exp(-6f * dt);
+                _droneTilt = Mathf.Lerp(_droneTilt, Mathf.Clamp(localSpeed.z, -1f, 1f) * 9f, blend);
+                _droneBank = Mathf.Lerp(_droneBank, Mathf.Clamp(localSpeed.x, -1f, 1f) * -13f, blend);
+                _droneBody.transform.localRotation = Quaternion.Euler(_droneTilt, _droneYaw, _droneBank);
                 _droneBody.transform.localPosition = new Vector3(
-                    0f, _droneHover + Mathf.Sin(Time.time * 2.4f) * 0.02f, 0f);
+                    0f, _droneHover + Mathf.Sin(Time.time * 2.4f) * 0.025f, 0f);
             }
-
-            // Walking velocity does not survive the switch: take off from rest.
-            _horizontal = Vector3.zero;
         }
 
         /// <summary>
@@ -1509,6 +1540,10 @@ namespace Vrar.Presentation
 
             _verticalVelocity = 0f;
             _horizontal = Vector3.zero;
+            _flightVelocity = Vector3.zero;
+            _planarSpeed = 0f;
+            _walkWeight = 0f;
+            _runWeight = 0f;
             _airBlend = 0f;
             _landing = 0f;
             _wasAirborne = false;
@@ -1524,6 +1559,20 @@ namespace Vrar.Presentation
         /// <summary>Set the drone mode without a keypress, for tests and cinematics.</summary>
         public void SetDroneMode(bool drone)
         {
+            if (_drone != drone)
+            {
+                _horizontal = Vector3.zero;
+                _flightVelocity = Vector3.zero;
+                _planarSpeed = 0f;
+                _verticalVelocity = 0f;
+                _droneTilt = 0f;
+                _droneBank = 0f;
+                if (_droneBody != null)
+                {
+                    _droneBody.transform.localRotation = Quaternion.Euler(0f, _droneYaw, 0f);
+                }
+            }
+
             _drone = drone;
             ApplyBodyMode();
         }

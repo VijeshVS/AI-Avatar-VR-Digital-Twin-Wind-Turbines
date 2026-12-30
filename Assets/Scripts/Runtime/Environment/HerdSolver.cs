@@ -5,13 +5,8 @@ namespace Vrar.Environment
     /// <summary>
     /// Keeps the livestock out of itself and out of the trees.
     ///
-    /// The animals are kinematic — no rigidbodies, no colliders, transforms only —
-    /// because each body is nineteen separate cubes that have to move as one animal
-    /// and a rigidbody would drag every cube into its own physics body. Solidity is
-    /// therefore a constraint problem rather than a physics one, and it lives here
-    /// rather than inside <see cref="Animal"/> so it runs once per frame instead of
-    /// once per animal, with a deterministic order that does not depend on which
-    /// animal's Update happened to fire first.
+    /// The moving capsule stops the player. Herd spacing is resolved once per
+    /// frame across all animals so the result does not depend on Update order.
     ///
     /// In LateUpdate so every animal has finished walking before the overlaps are
     /// projected out: a solver that ran in Update would resolve against positions
