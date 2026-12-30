@@ -386,7 +386,7 @@ namespace Vrar.Bootstrap
             herds.transform.SetParent(_worldRoot, true);
 
             // The soundscape is built last: it needs the operator, the machines and
-            // the herds, and it synthesises its clips rather than importing them.
+            // the herds, and locates each sound at its source.
             _audio = gameObject.AddComponent<WorldAudio>();
             _audio.Bind(_avatar, _turbines);
 

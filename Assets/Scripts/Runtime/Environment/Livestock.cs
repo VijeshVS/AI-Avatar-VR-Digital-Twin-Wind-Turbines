@@ -3,6 +3,13 @@ using UnityEngine;
 
 namespace Vrar.Environment
 {
+    public enum LivestockSpecies
+    {
+        Sheep,
+        Cattle,
+        Deer
+    }
+
     /// <summary>
     /// Scatters herds of grazing animals across the landscape.
     ///
@@ -26,6 +33,7 @@ namespace Vrar.Environment
     {
         private struct Herd
         {
+            public LivestockSpecies Species;
             public int Count;
             public float Scale;
             public Color Colour;
@@ -45,11 +53,11 @@ namespace Vrar.Environment
         /// </summary>
         private static readonly Herd[] Species =
         {
-            new Herd { Count = 8, Scale = 11.4f, Colour = new Color(0.86f, 0.85f, 0.80f), WalkSpeed = 1.0f, Range = 60f,  BandNear = 170f, BandFar = 330f,  Variation = 0.06f },
-            new Herd { Count = 6, Scale = 17.4f, Colour = new Color(0.34f, 0.24f, 0.18f), WalkSpeed = 0.85f, Range = 85f,  BandNear = 320f, BandFar = 520f,  Variation = 0.10f },
-            new Herd { Count = 7, Scale = 13.8f, Colour = new Color(0.52f, 0.38f, 0.24f), WalkSpeed = 1.6f, Range = 120f, BandNear = 500f, BandFar = 720f,  Variation = 0.12f },
-            new Herd { Count = 5, Scale = 11.4f, Colour = new Color(0.82f, 0.80f, 0.74f), WalkSpeed = 1.1f, Range = 70f,  BandNear = 700f, BandFar = 980f,  Variation = 0.06f },
-            new Herd { Count = 4, Scale = 17.4f, Colour = new Color(0.30f, 0.21f, 0.16f), WalkSpeed = 0.8f, Range = 90f,  BandNear = 960f, BandFar = 1200f, Variation = 0.10f },
+            new Herd { Species = LivestockSpecies.Sheep, Count = 8, Scale = 11.4f, Colour = new Color(0.86f, 0.85f, 0.80f), WalkSpeed = 1.0f, Range = 60f,  BandNear = 170f, BandFar = 330f,  Variation = 0.06f },
+            new Herd { Species = LivestockSpecies.Cattle, Count = 6, Scale = 17.4f, Colour = new Color(0.34f, 0.24f, 0.18f), WalkSpeed = 0.85f, Range = 85f,  BandNear = 320f, BandFar = 520f,  Variation = 0.10f },
+            new Herd { Species = LivestockSpecies.Deer, Count = 7, Scale = 13.8f, Colour = new Color(0.52f, 0.38f, 0.24f), WalkSpeed = 1.6f, Range = 120f, BandNear = 500f, BandFar = 720f,  Variation = 0.12f },
+            new Herd { Species = LivestockSpecies.Sheep, Count = 5, Scale = 11.4f, Colour = new Color(0.82f, 0.80f, 0.74f), WalkSpeed = 1.1f, Range = 70f,  BandNear = 700f, BandFar = 980f,  Variation = 0.06f },
+            new Herd { Species = LivestockSpecies.Cattle, Count = 4, Scale = 17.4f, Colour = new Color(0.30f, 0.21f, 0.16f), WalkSpeed = 0.8f, Range = 90f,  BandNear = 960f, BandFar = 1200f, Variation = 0.10f },
         };
 
         /// <summary>
@@ -116,7 +124,7 @@ namespace Vrar.Environment
                     Color coat = Jitter(herd.Colour, herd.Variation, (float)random.NextDouble() * 2f - 1f);
                     Animal.Spawn(parent.transform, position, herd.Scale * scale, coat,
                         herd.WalkSpeed * Mathf.Lerp(0.85f, 1.15f, (float)random.NextDouble()), seed++,
-                        home, homeRadius, ground);
+                        home, homeRadius, ground).Species = herd.Species;
                 }
             }
 
