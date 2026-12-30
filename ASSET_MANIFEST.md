@@ -13,6 +13,7 @@ the vegetation and the boulders are all generated from code at scene-build time:
 
 | Asset | Generator | Notes |
 | --- | --- | --- |
+| Survey drone | `SurveyDroneModel.cs` | Four-rotor airframe with onboard camera |
 | Wind turbine | `TurbineFactory.cs` | Tapered tower, nacelle and twisted airfoils at utility scale |
 | Terrain | `TerrainBuilder.cs` | Analytic ridged/fbm heightfield, 224² grid |
 | Conifers, boulders | `LandscapeProps.cs` | Batched fir variants, trunk proxies and rounded boulders |
