@@ -26,7 +26,7 @@ copilot.build_context()              compact JSON: health, top factor, band, ids
         │
         └── validate_actions()       whitelist: component ids, scenario ids, 0..3600 s
                 │
-Unity CopilotPanel                   renders answer, executes actions
+Browser console                     renders answer and applies actions
 ```
 
 Three guarantees, all tested:
@@ -160,16 +160,9 @@ a defensible trend estimate, not a prediction of field failure.
 
 ## In the client
 
-`Assets/Scripts/Runtime/AI/CopilotPanel.cs` draws a panel on the right with four
-preset questions and a free-text field. **F2** hides it. The answer renders in
-place; returned actions are applied immediately — so "Why is it failing?" flies
-the camera to the worst component without a second click.
-
-The same endpoint backs the browser console at `/`, which adds the
-`mode: "procedure"` view: diagnosis chips, tool list and numbered steps. See
-[`WEB.md`](WEB.md) for the page and [`API.md`](API.md) for the wire format.
-
-`MvpBootstrap` creates the panel in `Awake()`, so the scene needs no wiring.
+The browser console at `/` presents the copilot and the `mode: "procedure"` view.
+See [`WEB.md`](WEB.md) for the console and [`API.md`](API.md) for the wire format.
+The Unity MVP can follow a component selected in the shared browser session.
 
 ## What to say if asked "where is the machine learning?"
 

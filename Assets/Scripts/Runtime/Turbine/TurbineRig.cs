@@ -44,6 +44,11 @@ namespace Vrar.Turbine
         private bool _hasVisualAzimuth;
 
         public IReadOnlyList<ComponentAvatar> Avatars => _avatars;
+        public int IndexOfComponent(string componentId)
+        {
+            return string.IsNullOrEmpty(componentId) ? -1 : _avatars.IndexOf(Avatar(componentId));
+        }
+
         public Transform Rotor => _rotor;
         public TelemetryFrame LastFrame { get; private set; }
 
