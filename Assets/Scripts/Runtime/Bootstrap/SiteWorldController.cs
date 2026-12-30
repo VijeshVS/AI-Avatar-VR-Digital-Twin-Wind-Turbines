@@ -379,10 +379,8 @@ namespace Vrar.Bootstrap
                 340f, 90f, grassCentre, viewpoint, ground, KeepClear, 4f, 0.35f);
             grass.transform.SetParent(_worldRoot, true);
 
-            // Herds are authored for a camera framing a 140 m machine. The operator
-            // here is two metres tall, so they are scaled into the world instead of
-            // towering over it.
-            GameObject herds = Livestock.Build(anchor, viewpoint, ground, KeepClear, 0.22f);
+            // The site's livestock is sized for an operator standing at ground level.
+            GameObject herds = Livestock.Build(anchor, viewpoint, ground, KeepClear, 0.073f);
             herds.transform.SetParent(_worldRoot, true);
 
             // The soundscape is built last: it needs the operator, the machines and
@@ -478,6 +476,8 @@ namespace Vrar.Bootstrap
             sun.type = LightType.Directional;
             sun.intensity = 1.3f;
             sun.color = new Color(1f, 0.97f, 0.9f);
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.77f;
             sunObject.transform.rotation = Quaternion.Euler(48f, 140f, 0f);
 
             var fillObject = new GameObject("Fill");

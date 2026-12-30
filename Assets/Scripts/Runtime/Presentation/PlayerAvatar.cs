@@ -77,10 +77,10 @@ namespace Vrar.Presentation
         [SerializeField, Min(0.1f)] private float _droneSpeed = 24f;
 
         /// <summary>
-        /// Resources path of the flying body. V swaps the operator for it; if the
-        /// asset is missing the free-fly camera still works, on the old body.
+        /// Optional Resources path for a custom flying body. The site defaults
+        /// to the procedural survey quadcopter.
         /// </summary>
-        [SerializeField] private string _droneResource = "Drone/Spaceship";
+        [SerializeField] private string _droneResource;
 
         /// <summary>Model yaw, for a hull not authored nose-along-+Z.</summary>
         [SerializeField] private float _droneYaw;
@@ -615,27 +615,16 @@ namespace Vrar.Presentation
         /// </summary>
         private void BuildDrone()
         {
-            GameObject prefab;
-            try
-            {
-                prefab = Resources.Load<GameObject>(_droneResource);
-            }
-            catch (Exception)
-            {
-                prefab = null;
-            }
-
-            if (prefab == null)
-            {
-                return;
-            }
+            GameObject prefab = string.IsNullOrEmpty(_droneResource)
+                ? null : Resources.Load<GameObject>(_droneResource);
 
             _droneBody = new GameObject("Drone");
             _droneBody.transform.SetParent(transform, false);
             _droneBody.transform.localPosition = Vector3.up * _droneHover;
             _droneBody.transform.localRotation = Quaternion.Euler(0f, _droneYaw, 0f);
 
-            GameObject model = Instantiate(prefab, _droneBody.transform);
+            GameObject model = prefab != null ? Instantiate(prefab, _droneBody.transform)
+                : SurveyDroneModel.Build(_droneBody.transform, _droneColor);
             model.name = "Model";
 
             Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
@@ -646,11 +635,12 @@ namespace Vrar.Presentation
                 return;
             }
 
-            TintDrone(model);
+            if (prefab != null)
+            {
+                TintDrone(model);
+            }
 
-            // The file is a spaceship some eleven metres across, in metres. Measure
-            // it rather than trusting the nameplate, and scale it to a machine the
-            // chase camera is tuned for.
+            // Normalise imported and procedural bodies to the same flight envelope.
             Bounds bounds = renderers[0].bounds;
             foreach (Renderer renderer in renderers)
             {

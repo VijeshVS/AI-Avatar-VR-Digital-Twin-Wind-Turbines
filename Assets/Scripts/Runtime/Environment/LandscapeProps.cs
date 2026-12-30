@@ -8,10 +8,8 @@ namespace Vrar.Environment
     /// Procedural vegetation and boulders, batched into a few combined meshes.
     ///
     /// Deliberately procedural rather than downloaded: a thousand imported tree
-    /// models would blow the pilot's asset budget (FR-1.7 caps the project at 40
-    /// models) and a forest of FBX would dominate load time on the 8 GB reference
-    /// machine. Three cone silhouettes built from primitives give a believable
-    /// treeline for a few dozen triangles each.
+    /// models would blow the pilot's asset budget. A few shared conifer meshes
+    /// give the treeline irregular silhouettes while keeping the batched renderer.
     ///
     /// Placement is rejection sampling against the terrain's own height, slope and
     /// layer-weight functions, so nothing floats, nothing grows on a cliff, and
@@ -41,7 +39,11 @@ namespace Vrar.Environment
 
             public void Add(PrimitiveType type, Matrix4x4 matrix, bool secondary = false)
             {
-                Mesh mesh = GetMesh(type);
+                Add(GetMesh(type), matrix, secondary);
+            }
+
+            public void Add(Mesh mesh, Matrix4x4 matrix, bool secondary = false)
+            {
                 if (mesh == null)
                 {
                     return;
@@ -176,8 +178,7 @@ namespace Vrar.Environment
         }
 
         /// <summary>
-        /// Ground footprint of a conifer: the widest cone tier, which is the lower
-        /// canopy at y = 11 with a 9 unit radius before scaling.
+        /// Ground footprint of the widest lower branch whorl.
         /// </summary>
         private static float ConiferFootprint(float scale) => 4.5f * scale;
 
@@ -345,28 +346,74 @@ namespace Vrar.Environment
             return rockWeight > 0.16f || slope > 0.26f;
         }
 
-        /// <summary>A conifer: tapered trunk plus three stacked cones.</summary>
+        private static readonly Mesh[] Crowns = new Mesh[4];
+
         private static void BuildConifer(Batches batches, Vector3 position, float scale, float rotation)
         {
+            int variant = Mathf.FloorToInt(rotation) % Crowns.Length;
+            Mesh crown = Crowns[variant];
+            if (crown == null)
+            {
+                crown = Crowns[variant] = BuildCrown(variant);
+            }
+
             var matrix = Matrix4x4.TRS(position, Quaternion.Euler(0f, rotation, 0f), Vector3.one * scale);
-
             Matrix4x4 trunk = matrix *
-                Matrix4x4.TRS(new Vector3(0f, 4.5f, 0f), Quaternion.identity, new Vector3(0.7f, 4.5f, 0.7f));
+                Matrix4x4.TRS(new Vector3(0f, 4.5f, 0f), Quaternion.identity, new Vector3(0.72f, 4.5f, 0.72f));
             batches.Add(PrimitiveType.Cylinder, trunk, secondary: true);
+            batches.AddSolid(PrimitiveType.Cube, matrix *
+                Matrix4x4.TRS(new Vector3(0f, 4.5f, 0f), Quaternion.identity, new Vector3(0.72f, 9f, 0.72f)));
+            batches.Add(crown, matrix);
+        }
 
-            // The trunk is the only part at operator height; the canopy starts
-            // nine metres up, so a player walks under the branches and into the
-            // trunk. A box the size of the drawn trunk is a good enough solid:
-            // a dozen triangles instead of the cylinder's eighty-odd, which
-            // matters when a site bakes thousands of them into one mesh.
-            batches.AddSolid(PrimitiveType.Cube, trunk);
+        private static Mesh BuildCrown(int variant)
+        {
+            const int sides = 16;
+            const int whorls = 7;
+            var random = new System.Random(1531 + variant * 23);
+            var vertices = new List<Vector3>(whorls * sides * 3);
+            var triangles = new List<int>(whorls * sides * 12);
 
-            batches.Add(PrimitiveType.Cylinder, matrix *
-                Matrix4x4.TRS(new Vector3(0f, 11f, 0f), Quaternion.identity, new Vector3(9f, 4.5f, 9f)));
-            batches.Add(PrimitiveType.Cylinder, matrix *
-                Matrix4x4.TRS(new Vector3(0f, 16.5f, 0f), Quaternion.identity, new Vector3(7f, 3.6f, 7f)));
-            batches.Add(PrimitiveType.Cylinder, matrix *
-                Matrix4x4.TRS(new Vector3(0f, 21f, 0f), Quaternion.identity, new Vector3(4.4f, 2.6f, 4.4f)));
+            for (int whorl = 0; whorl < whorls; whorl++)
+            {
+                int start = vertices.Count;
+                float baseHeight = 7.0f + whorl * (2.28f + variant * 0.09f);
+                float radius = 4.45f * (1f - whorl / (whorls + 0.12f));
+                float spin = (float)random.NextDouble() * Mathf.PI;
+                var centre = new Vector3(0.05f * whorl, baseHeight, -0.045f * whorl);
+                for (int ring = 0; ring < 3; ring++)
+                {
+                    for (int side = 0; side < sides; side++)
+                    {
+                        float angle = spin + side * (2f * Mathf.PI / sides);
+                        float branch = side % 2 == 0 ? 0.98f : 0.65f;
+                        float irregularity = 0.83f + (float)random.NextDouble() * 0.17f;
+                        float spread = radius * (ring == 1 ? branch * irregularity : ring == 0 ? 0.24f : 0.045f);
+                        float y = ring == 0 ? -0.44f : ring == 1
+                            ? 0.06f + (float)random.NextDouble() * 0.72f : 4.6f - whorl * 0.10f;
+
+                        vertices.Add(centre + new Vector3(Mathf.Cos(angle) * spread, y, Mathf.Sin(angle) * spread));
+
+                        if (ring < 2)
+                        {
+                            int index = start + ring * sides + side;
+                            int next = start + ring * sides + (side + 1) % sides;
+                            triangles.Add(index);
+                            triangles.Add(index + sides);
+                            triangles.Add(next);
+                            triangles.Add(next);
+                            triangles.Add(index + sides);
+                            triangles.Add(next + sides);
+                        }
+                    }
+                }
+            }
+
+            var mesh = new Mesh { name = $"Fir crown {variant + 1}" };
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            return mesh;
         }
 
         /// <summary>A boulder: a stretched, tilted low-poly sphere.</summary>

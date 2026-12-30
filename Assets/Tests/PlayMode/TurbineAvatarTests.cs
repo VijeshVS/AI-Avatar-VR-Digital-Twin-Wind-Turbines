@@ -61,7 +61,9 @@ namespace Vrar.Tests
             Assert.That(blades.GetComponentsInChildren<Renderer>(true).Length, Is.EqualTo(TurbineFactory.BladeCount));
 
             Avatar.ComponentAvatar generator = _rig.Avatar("generator");
-            Assert.That(generator.GetComponentsInChildren<Renderer>(true).Length, Is.EqualTo(1));
+            Assert.That(generator.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(1));
+            Assert.That(_rig.Rotor.GetComponentsInChildren<MeshFilter>(), Has.Some.Matches<MeshFilter>(
+                filter => filter.sharedMesh.name == "Twisted rotor airfoil"));
         }
 
         [UnityTest]
@@ -140,6 +142,25 @@ namespace Vrar.Tests
                 Assert.That(avatar.CurrentColor.g, Is.GreaterThan(avatar.CurrentColor.b),
                     $"{avatar.ComponentId} should read green while healthy");
             }
+        }
+
+        [UnityTest]
+        public IEnumerator FleetFinishesKeepHealthyBladesPaintedAndFaultsVisible()
+        {
+            TurbineRig fleetRig = TurbineFactory.Build("T1", Vector3.zero, parent: _root.transform);
+            fleetRig.Apply(_frames[0]);
+            yield return null;
+
+            var block = new MaterialPropertyBlock();
+            fleetRig.Avatar("blade_set").GetComponentInChildren<Renderer>().GetPropertyBlock(block);
+            Color blade = block.GetColor("_BaseColor");
+            Assert.That(Mathf.Abs(blade.g - blade.r), Is.LessThan(0.10f));
+
+            fleetRig.Apply(Last);
+            yield return null;
+            fleetRig.Avatar("gearbox").GetComponentInChildren<Renderer>().GetPropertyBlock(block);
+            Color fault = block.GetColor("_BaseColor");
+            Assert.That(fault.r - fault.g, Is.GreaterThan(0.25f));
         }
 
         [Test]
