@@ -42,6 +42,7 @@ namespace Vrar.Avatar
         private float _alarmPhase;
         private FocusState _focusState = FocusState.Normal;
         private MaterialBlendState[] _blendStates = Array.Empty<MaterialBlendState>();
+        private Color[] _factoryFinish;
 
         public string ComponentId => _componentId;
         public string Label => _label;
@@ -64,6 +65,17 @@ namespace Vrar.Avatar
                 {
                     ApplyBlendMode();
                 }
+            }
+        }
+
+        internal void UseFactoryFinish()
+        {
+            _factoryFinish = new Color[_renderers.Length];
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Material material = _renderers[i]?.sharedMaterial;
+                _factoryFinish[i] = material != null && material.HasProperty("_BaseColor")
+                    ? material.GetColor("_BaseColor") : Color.white;
             }
         }
 
@@ -160,17 +172,27 @@ namespace Vrar.Avatar
             float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * Mathf.Lerp(1.5f, 6f, distress) + _noiseSeed);
             float emission = Mathf.Lerp(0.15f, _emissionScale, distress * distress) * pulse * gain;
 
-            foreach (Renderer target in _renderers)
+            float finish = _factoryFinish == null ? 0f
+                : Mathf.SmoothStep(0f, 0.96f, Mathf.InverseLerp(0.63f, 0.98f, _health));
+            if (_focusState == FocusState.Focused)
             {
+                finish *= 0.81f;
+            }
+
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Renderer target = _renderers[i];
                 if (target == null)
                 {
                     continue;
                 }
 
+                Color surface = finish > 0f ? Color.Lerp(color, _factoryFinish[i], finish) : color;
+                surface.a = color.a;
                 target.GetPropertyBlock(_propertyBlock);
-                _propertyBlock.SetColor("_BaseColor", color);
-                _propertyBlock.SetColor("_Color", color);
-                _propertyBlock.SetColor("_EmissionColor", color * emission);
+                _propertyBlock.SetColor("_BaseColor", surface);
+                _propertyBlock.SetColor("_Color", surface);
+                _propertyBlock.SetColor("_EmissionColor", color * (emission * (1f - finish)));
                 target.SetPropertyBlock(_propertyBlock);
             }
         }

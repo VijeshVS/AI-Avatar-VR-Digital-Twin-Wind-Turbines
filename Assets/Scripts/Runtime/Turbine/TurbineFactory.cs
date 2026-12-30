@@ -118,6 +118,7 @@ namespace Vrar.Turbine
             // Structural members are grey: they are the machine, not the avatars.
             Material structure = FlatMaterial(new Color(0.86f, 0.87f, 0.89f));
             Material dark = FlatMaterial(new Color(0.30f, 0.32f, 0.35f));
+            Material steel = FlatMaterial(new Color(0.57f, 0.60f, 0.63f), 0.37f);
 
             // --- tower ---------------------------------------------------------
             MeshPart(root.transform, "Tower", TurbineGeometry.Tower, structure, Vector3.zero);
@@ -159,20 +160,20 @@ namespace Vrar.Turbine
             // Gearbox and generator sit behind the main bearing, inside the service housing.
             GameObject bearing = Assembly(train, "MainBearing", new Vector3(0f, 0.04f, 3.35f));
             AxialCylinder(bearing.transform, "Bearing housing", dark, 0f, 2.05f, 0.95f);
-            AxialCylinder(bearing.transform, "Front flange", dark, 0.48f, 2.35f, 0.16f);
-            AxialCylinder(bearing.transform, "Main shaft", dark, 0.52f, 0.96f, 1.85f);
+            AxialCylinder(bearing.transform, "Front flange", steel, 0.48f, 2.35f, 0.16f);
+            AxialCylinder(bearing.transform, "Main shaft", steel, 0.52f, 0.96f, 1.85f);
 
             GameObject gearbox = Assembly(train, "Gearbox", new Vector3(0f, 0f, 0.55f));
             Primitive(gearbox.transform, "Gear casing", PrimitiveType.Cube, dark,
                 Vector3.zero, new Vector3(2.75f, 2f, 2.25f));
-            AxialCylinder(gearbox.transform, "Input flange", dark, 1.12f, 2.0f, 0.35f);
-            AxialCylinder(gearbox.transform, "Output flange", dark, -1.18f, 1.3f, 0.46f);
+            AxialCylinder(gearbox.transform, "Input flange", steel, 1.12f, 2.0f, 0.35f);
+            AxialCylinder(gearbox.transform, "Output flange", steel, -1.18f, 1.3f, 0.46f);
             AddRibs(gearbox.transform, dark, 4, 2.85f, 2.18f, 0.18f, 0.43f);
 
             GameObject generator = Assembly(train, "Generator", new Vector3(0f, 0f, -3.25f));
             AxialCylinder(generator.transform, "Stator casing", dark, 0f, 2.24f, 2.45f);
-            AxialCylinder(generator.transform, "Drive coupling", dark, 1.38f, 1.03f, 0.65f);
-            AxialCylinder(generator.transform, "Fan cover", dark, -1.29f, 2.38f, 0.40f);
+            AxialCylinder(generator.transform, "Drive coupling", steel, 1.38f, 1.03f, 0.65f);
+            AxialCylinder(generator.transform, "Fan cover", steel, -1.29f, 2.38f, 0.40f);
             Primitive(generator.transform, "Terminal box", PrimitiveType.Cube, dark,
                 new Vector3(0f, 1.12f, -0.28f), new Vector3(1.12f, 0.43f, 0.84f));
             AddRibs(generator.transform, dark, 6, 2.38f, 1.52f, 0.12f, 0.31f);
@@ -219,6 +220,14 @@ namespace Vrar.Turbine
                 AvatarFor(generator, "generator", "Generator"),
                 AvatarFor(pitch, "pitch_system", "Pitch System"),
             };
+
+            if (!string.IsNullOrEmpty(turbineId))
+            {
+                foreach (Avatar.ComponentAvatar avatar in avatars)
+                {
+                    avatar.UseFactoryFinish();
+                }
+            }
 
             TurbineRig rig = root.AddComponent<TurbineRig>();
             rig.Assign(avatars, rotor, bladeSet.transform, blades);

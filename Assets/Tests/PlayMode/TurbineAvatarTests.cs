@@ -144,6 +144,25 @@ namespace Vrar.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator FleetFinishesKeepHealthyBladesPaintedAndFaultsVisible()
+        {
+            TurbineRig fleetRig = TurbineFactory.Build("T1", Vector3.zero, parent: _root.transform);
+            fleetRig.Apply(_frames[0]);
+            yield return null;
+
+            var block = new MaterialPropertyBlock();
+            fleetRig.Avatar("blade_set").GetComponentInChildren<Renderer>().GetPropertyBlock(block);
+            Color blade = block.GetColor("_BaseColor");
+            Assert.That(Mathf.Abs(blade.g - blade.r), Is.LessThan(0.10f));
+
+            fleetRig.Apply(Last);
+            yield return null;
+            fleetRig.Avatar("gearbox").GetComponentInChildren<Renderer>().GetPropertyBlock(block);
+            Color fault = block.GetColor("_BaseColor");
+            Assert.That(fault.r - fault.g, Is.GreaterThan(0.25f));
+        }
+
         [Test]
         public void FaultedFrameScoresTheGearboxDownAndSparesTheGenerator()
         {
