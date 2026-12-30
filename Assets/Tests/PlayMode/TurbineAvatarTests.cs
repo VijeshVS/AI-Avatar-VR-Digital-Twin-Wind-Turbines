@@ -164,6 +164,25 @@ namespace Vrar.Tests
         }
 
         [Test]
+        public void TurbinePaintHasBlueTowerSkirtingAndRedBladeTips()
+        {
+            var tower = _rig.transform.Find("Tower").GetComponent<Renderer>();
+            var blade = _rig.Avatar("blade_set").GetComponentInChildren<Renderer>();
+            var towerPaint = (Texture2D)tower.sharedMaterial.GetTexture("_BaseMap");
+            var bladePaint = (Texture2D)blade.sharedMaterial.GetTexture("_BaseMap");
+
+            Color skirt = towerPaint.GetPixel(0, 7);
+            Color towerTop = towerPaint.GetPixel(0, towerPaint.height - 1);
+            Color tip = bladePaint.GetPixel(0, bladePaint.height - 1);
+            Color bladeRoot = bladePaint.GetPixel(0, bladePaint.height / 2);
+
+            Assert.That(skirt.b, Is.GreaterThan(skirt.r));
+            Assert.That(towerTop.r, Is.GreaterThan(skirt.r + 0.4f));
+            Assert.That(tip.r, Is.GreaterThan(tip.g + 0.35f));
+            Assert.That(Mathf.Abs(bladeRoot.r - bladeRoot.g), Is.LessThan(0.10f));
+        }
+
+        [Test]
         public void FaultedFrameScoresTheGearboxDownAndSparesTheGenerator()
         {
             _rig.Apply(Last);
@@ -201,12 +220,18 @@ namespace Vrar.Tests
         }
 
         [Test]
-        public void RotorFollowsTheServiceAzimuth()
+        public void RotorSpinsAtTheServiceAzimuthAndTheWholeHeadYawsTogether()
         {
+            _rig.transform.rotation = Quaternion.Euler(0f, 53f, 0f);
             _rig.Apply(_frames[1]);
 
-            Quaternion expected = Quaternion.Euler(0f, _frames[1].environment.yaw_deg, _frames[1].Signal("rotor_angle_deg"));
-            Assert.That(Quaternion.Angle(_rig.Rotor.localRotation, expected), Is.LessThan(0.5f));
+            Quaternion spin = Quaternion.Euler(0f, 0f, _frames[1].Signal("rotor_angle_deg"));
+            Assert.That(Quaternion.Angle(_rig.Rotor.localRotation, spin), Is.LessThan(0.5f));
+
+            Vector3 heading = Quaternion.Euler(0f, _frames[1].environment.yaw_deg, 0f) * Vector3.forward;
+            Assert.That(Vector3.Dot(_rig.Rotor.forward, heading), Is.GreaterThan(0.999f));
+            Assert.That(Vector3.Dot(_rig.transform.Find("Nacelle").forward, heading), Is.GreaterThan(0.999f));
+            Assert.That(Vector3.Dot(_rig.Avatar("generator").transform.forward, heading), Is.GreaterThan(0.999f));
         }
 
         [UnityTest]

@@ -15,11 +15,9 @@ namespace Vrar.Presentation
     /// parts, the camera flying to whichever component is focused, everything else
     /// fading to a shell. Escape gives the body and the mouse back.
     ///
-    /// The view is the operator's own camera, not a second one: the body stays
-    /// standing where they were (which is also what keeps the operator's side of
-    /// the machine the side the camera approaches from), and the walking controls
-    /// are switched off in <see cref="PlayerAvatar.SetControlEnabled"/> so nothing
-    /// drags the lens back to the boom.
+    /// Inspection uses the operator's camera. It opens on the rotor side and
+    /// orbits a focused part when dragged. Walking is suspended until inspection
+    /// returns the lens to the operator.
     ///
     /// Proximity is measured from the operator to the tower foot in the horizontal
     /// plane. The site's own "Go to" already stands them inside that radius, so
@@ -28,21 +26,12 @@ namespace Vrar.Presentation
     /// </summary>
     public sealed class TurbineInspection : MonoBehaviour
     {
-        private const float PromptWidth = 476f;
-        private const float PromptHeight = 70f;
-        private const float PromptBottom = 118f;
-
-        private static readonly Color PanelFill = new Color(0.04f, 0.05f, 0.07f, 0.94f);
-        private static readonly Color Accent = new Color(1f, 0.78f, 0.30f);
-        private static readonly Color Muted = new Color(0.68f, 0.72f, 0.78f);
-
         [Header("Proximity")]
         [Tooltip("Horizontal distance from the operator to a tower foot at which the prompt appears.")]
         [SerializeField, Min(1f)] private float _range = 120f;
 
         [Header("Camera")]
-        [SerializeField, Min(0.1f)] private float _flySpeed = 4.5f;
-        [SerializeField, Min(0.1f)] private float _turnSpeed = 6f;
+        [SerializeField, Min(0.1f)] private float _flySpeed = 7.5f;
 
         [Tooltip("How much of the frame the whole machine fills when the view opens.")]
         [SerializeField, Range(0.3f, 1f)] private float _machineFill = 0.80f;
@@ -61,13 +50,12 @@ namespace Vrar.Presentation
         private TurbineRig _rig;
         private ComponentFocusIsolation _isolation;
         private Camera _camera;
+        private Light _closeupLight;
         private Rect _returnViewport;
-        private float _viewSide;
+        private float _returnFov;
+        private Vector3 _framedCenter;
+        private float _cameraDistance;
         private bool _snap;
-
-        private GUIStyle _promptTitle;
-        private GUIStyle _promptSubtitle;
-        private GUIStyle _key;
 
         public bool IsActive => _inspecting != null;
         public bool PromptVisible => !IsActive && _nearby != null;
@@ -208,10 +196,9 @@ namespace Vrar.Presentation
             if (_camera != null)
             {
                 _returnViewport = _camera.rect;
+                _returnFov = _camera.fieldOfView;
             }
 
-            Vector3 approach = _avatar.Feet - _rig.transform.position;
-            _viewSide = Vector3.Dot(approach, _rig.transform.right) < 0f ? -1f : 1f;
             _avatar.SetControlEnabled(false);
             _avatar.SetCursorCaptured(false);
 
@@ -235,6 +222,7 @@ namespace Vrar.Presentation
             if (_camera != null)
             {
                 _camera.rect = _returnViewport;
+                _camera.fieldOfView = _returnFov;
             }
 
             if (_isolation != null)
@@ -249,6 +237,11 @@ namespace Vrar.Presentation
                 }
 
                 _isolation = null;
+            }
+
+            if (_closeupLight != null)
+            {
+                _closeupLight.enabled = false;
             }
 
             _rig = null;
@@ -279,11 +272,6 @@ namespace Vrar.Presentation
             DriveCamera();
         }
 
-        /// <summary>
-        /// Aim at the focused component, or at the whole machine when nothing is
-        /// focused, and glide there. The target is recomputed every frame because
-        /// the rotor turns: a camera framed once on the blade set drifts off it.
-        /// </summary>
         private void DriveCamera()
         {
             if (_camera == null)
@@ -297,69 +285,41 @@ namespace Vrar.Presentation
                 _camera.rect = viewport;
             }
 
-            if (!TryTarget(out Vector3 position, out Vector3 look))
+            Avatar.ComponentAvatar part = _hud.Focus.HasFocus ? _rig.Avatar(_hud.Focus.ComponentId) : null;
+            bool focused = part != null;
+            Transform root = focused ? part.transform : _rig.transform;
+            if (!TryGetFramingBounds(root, focused, out Bounds bounds))
             {
                 return;
             }
 
-            LastTargetPosition = position;
-            LastLookPoint = look;
+            Transform rotor = _rig.Rotor;
+            Vector3 front = ComponentFraming.FrontAxis(_rig);
+            Vector3 outward = focused ? _hud.InspectionDirection(front) : front;
+            bool closeup = focused && part.ComponentId != "blade_set";
+            float clearance = ComponentFraming.FrontClearance(rotor, bounds.center, front);
+            float minimum = Mathf.Max(clearance, focused ? _componentMinDistance : _machineMinDistance);
+            float fill = focused ? _componentFill : _machineFill;
+            float fov = closeup
+                ? ComponentFraming.CloseupFov(bounds, front, _camera, minimum, fill, _returnFov) : _returnFov;
+            float distance = ComponentFraming.ViewDistance(bounds, outward, _camera, fov, fill, minimum);
+            ComponentFraming.LightCloseup(transform, ref _closeupLight, closeup, bounds.center, outward);
 
-            Transform lens = _camera.transform;
-            bool snap = _snap;
+            LastLookPoint = bounds.center;
+            LastTargetPosition = ComponentFraming.OrbitPosition(bounds.center, outward, distance,
+                _rig.transform.position.y);
+
+            // Ease the target and framing as parts change. Mouse input changes
+            // the orbit angle directly, so the view keeps up with the drag.
+            float blend = _snap ? 1f : 1f - Mathf.Exp(-_flySpeed * Time.deltaTime);
             _snap = false;
-
-            Vector3 nextPosition = snap
-                ? position
-                : Vector3.Lerp(lens.position, position, 1f - Mathf.Exp(-_flySpeed * Time.deltaTime));
-
-            Vector3 forward = look - nextPosition;
-            if (forward.sqrMagnitude < 0.0001f)
-            {
-                return;
-            }
-
-            Quaternion wanted = Quaternion.LookRotation(forward.normalized, Vector3.up);
-            Quaternion nextRotation = snap
-                ? wanted
-                : Quaternion.Slerp(lens.rotation, wanted, 1f - Mathf.Exp(-_turnSpeed * Time.deltaTime));
-
-            _avatar.SetExternalCameraPose(nextPosition, nextRotation);
-        }
-
-        private bool TryTarget(out Vector3 position, out Vector3 look)
-        {
-            position = Vector3.zero;
-            look = Vector3.zero;
-
-            string id = _hud.Focus.ComponentId;
-            Avatar.ComponentAvatar part = _hud.Focus.HasFocus ? _rig.Avatar(id) : null;
-            bool component = part != null;
-            Transform root = component ? part.transform : _rig.transform;
-            if (!TryGetFramingBounds(root, component, out Bounds bounds))
-            {
-                return false;
-            }
-
-            Vector3 rotorAxis = _rig.Rotor != null ? _rig.Rotor.forward : _rig.transform.forward;
-            Vector3 across = Vector3.Cross(Vector3.up, rotorAxis).normalized * _viewSide;
-            Vector3 outward = id switch
-            {
-                "blade_set" => rotorAxis + across * 0.10f + Vector3.up * 0.12f,
-                "pitch_system" => rotorAxis + across * 0.62f + Vector3.up * 0.30f,
-                "main_bearing" => across + rotorAxis * 0.40f + Vector3.up * 0.42f,
-                "gearbox" => across + rotorAxis * 0.18f + Vector3.up * 0.53f,
-                "generator" => across - rotorAxis * 0.44f + Vector3.up * 0.36f,
-                _ => rotorAxis + across * 0.36f + Vector3.up * 0.18f
-            };
-            outward.Normalize();
-            float distance = ComponentFraming.ViewDistance(bounds, outward, _camera,
-                component ? _componentFill : _machineFill,
-                component ? _componentMinDistance : _machineMinDistance);
-
-            look = bounds.center;
-            position = look + outward * distance;
-            return true;
+            _framedCenter = Vector3.Lerp(_framedCenter, bounds.center, blend);
+            _cameraDistance = Mathf.Lerp(_cameraDistance, distance, blend);
+            float radius = Mathf.Max(_cameraDistance,
+                ComponentFraming.FrontClearance(rotor, _framedCenter, front));
+            Vector3 position = ComponentFraming.OrbitPosition(_framedCenter, outward, radius, _rig.transform.position.y);
+            _camera.fieldOfView = Mathf.Lerp(_camera.fieldOfView, fov, blend);
+            _avatar.SetExternalCameraPose(position, Quaternion.LookRotation(_framedCenter - position, Vector3.up));
         }
 
         /// <summary>
@@ -379,7 +339,7 @@ namespace Vrar.Presentation
 
             if (component && (root == rotor || root.IsChildOf(rotor)))
             {
-                bounds = RotorSweep(rotor);
+                bounds = ComponentFraming.RotorSweep(rotor);
                 return true;
             }
 
@@ -415,7 +375,7 @@ namespace Vrar.Presentation
                 }
             }
 
-            Bounds sweep = RotorSweep(rotor);
+            Bounds sweep = ComponentFraming.RotorSweep(rotor);
             if (any)
             {
                 bounds.Encapsulate(sweep);
@@ -428,110 +388,30 @@ namespace Vrar.Presentation
             return true;
         }
 
-        /// <summary>
-        /// World bounds of the volume the rotor sweeps. The radius is measured from
-        /// each part's mesh to the hub rather than from its current world box, so
-        /// turning the rotor cannot change the answer; the disc is perpendicular to
-        /// the spin axis, so its world box is the disc's projection plus the parts'
-        /// axial thickness.
-        /// </summary>
-        private static Bounds RotorSweep(Transform rotor)
-        {
-            Vector3 hub = rotor.position;
-            Vector3 axis = rotor.forward.normalized;
-
-            float radius = 0f;
-            float halfWidth = 0f;
-
-            foreach (Renderer renderer in rotor.GetComponentsInChildren<Renderer>())
-            {
-                if (renderer == null)
-                {
-                    continue;
-                }
-
-                Bounds local = renderer.localBounds;
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    var vertex = new Vector3(
-                        (corner & 1) == 0 ? local.min.x : local.max.x,
-                        (corner & 2) == 0 ? local.min.y : local.max.y,
-                        (corner & 4) == 0 ? local.min.z : local.max.z);
-                    Vector3 offset = renderer.transform.TransformPoint(vertex) - hub;
-                    float axial = Vector3.Dot(offset, axis);
-                    radius = Mathf.Max(radius, (offset - axis * axial).magnitude);
-                    halfWidth = Mathf.Max(halfWidth, Mathf.Abs(axial));
-                }
-            }
-
-            Vector3 disc = new Vector3(
-                radius * Mathf.Sqrt(Mathf.Max(0f, 1f - axis.x * axis.x)),
-                radius * Mathf.Sqrt(Mathf.Max(0f, 1f - axis.y * axis.y)),
-                radius * Mathf.Sqrt(Mathf.Max(0f, 1f - axis.z * axis.z)));
-
-            disc += new Vector3(Mathf.Abs(axis.x), Mathf.Abs(axis.y), Mathf.Abs(axis.z)) * halfWidth;
-
-            return new Bounds(hub, disc * 2f);
-        }
-
-        // -- prompt -----------------------------------------------------------
-
         private void OnGUI()
         {
-            if (!PromptVisible)
+            if (!PromptVisible || BackendDialog.IsOpen)
             {
                 return;
             }
 
-            EnsureStyles();
-
-            float width = Mathf.Min(PromptWidth, Screen.width - 32f);
-            var plate = new Rect(
-                (Screen.width - width) * 0.5f,
-                Screen.height - PromptBottom - PromptHeight,
-                width,
-                PromptHeight);
-
-            Color previous = GUI.color;
-            GUI.color = PanelFill;
-            GUI.DrawTexture(plate, Texture2D.whiteTexture);
-
-            GUI.color = Accent;
-            GUI.DrawTexture(new Rect(plate.x, plate.yMax - 3f, plate.width, 3f), Texture2D.whiteTexture);
-
-            var key = new Rect(plate.x + 18f, plate.y + (PromptHeight - 38f) * 0.5f, 38f, 38f);
-            GUI.color = Accent;
-            GUI.DrawTexture(key, Texture2D.whiteTexture);
-            GUI.color = new Color(0.05f, 0.06f, 0.08f);
-            GUI.Label(key, "P", _key);
-            GUI.color = previous;
-
-            float textX = key.xMax + 16f;
-            float textWidth = plate.xMax - textX - 16f;
-            GUI.Label(new Rect(textX, plate.y + 9f, textWidth, 30f),
-                "PRESS P FOR TURBINE VIEW", _promptTitle);
-            GUI.Label(new Rect(textX, plate.y + 39f, textWidth, 22f),
-                $"{_nearby.Id}  ·  components, health and live diagnostics", _promptSubtitle);
-        }
-
-        private void EnsureStyles()
-        {
-            if (_promptTitle != null)
+            Matrix4x4 previousMatrix = GUI.matrix;
+            float scale = OperatorPanelTheme.Scale;
+            GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            try
             {
-                return;
+                float width = Mathf.Min(298f, OperatorPanelTheme.Width - 36f);
+                var plate = new Rect((OperatorPanelTheme.Width - width) * 0.5f,
+                    OperatorPanelTheme.Height - 109f, width, 51f);
+                OperatorPanelTheme.PanelFrame(plate);
+                OperatorPanelTheme.Chip(new Rect(plate.x + 11f, plate.y + 11f, 30f, 29f), "P", OperatorPanelTheme.Accent);
+                OperatorPanelTheme.Label(new Rect(plate.x + 53f, plate.y + 6f, width - 64f, 39f),
+                    $"Inspect turbine {_nearby.Id}", 15, OperatorPanelTheme.Text, true);
             }
-
-            _promptTitle = Make(20, FontStyle.Bold, Color.white);
-            _promptSubtitle = Make(15, FontStyle.Normal, Muted);
-            _key = Make(22, FontStyle.Bold, Color.black);
-            _key.alignment = TextAnchor.MiddleCenter;
-        }
-
-        private static GUIStyle Make(int size, FontStyle style, Color colour)
-        {
-            var made = new GUIStyle(GUI.skin.label) { fontSize = size, fontStyle = style };
-            made.normal.textColor = colour;
-            return made;
+            finally
+            {
+                GUI.matrix = previousMatrix;
+            }
         }
     }
 }

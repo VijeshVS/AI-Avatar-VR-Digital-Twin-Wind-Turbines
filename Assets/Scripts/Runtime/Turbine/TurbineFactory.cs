@@ -115,13 +115,15 @@ namespace Vrar.Turbine
                 root.AddComponent<TurbineIdentity>().Configure(turbineId);
             }
 
-            // Structural members are grey: they are the machine, not the avatars.
-            Material structure = FlatMaterial(new Color(0.86f, 0.87f, 0.89f));
-            Material dark = FlatMaterial(new Color(0.30f, 0.32f, 0.35f));
-            Material steel = FlatMaterial(new Color(0.57f, 0.60f, 0.63f), 0.37f);
+            Material structure = FlatMaterial(new Color32(230, 235, 235, 255), 0.37f);
+            Material dark = FlatMaterial(new Color32(58, 71, 81, 255), 0.28f);
+            Material steel = FlatMaterial(new Color32(159, 172, 179, 255), 0.45f);
+            Material gearboxPaint = FlatMaterial(new Color32(49, 99, 127, 255), 0.29f);
+            Material generatorPaint = FlatMaterial(new Color32(52, 104, 102, 255), 0.31f);
+            Material actuatorPaint = FlatMaterial(new Color32(210, 154, 66, 255), 0.38f);
 
             // --- tower ---------------------------------------------------------
-            MeshPart(root.transform, "Tower", TurbineGeometry.Tower, structure, Vector3.zero);
+            MeshPart(root.transform, "Tower", TurbineGeometry.Tower, TurbineLivery.Tower, Vector3.zero);
             Material concrete = FlatMaterial(new Color(0.48f, 0.46f, 0.42f), 0.08f);
             Primitive(root.transform, "Foundation collar", PrimitiveType.Cylinder, concrete,
                 new Vector3(0f, 0.18f, 0f), new Vector3(8f, 0.18f, 8f));
@@ -150,7 +152,7 @@ namespace Vrar.Turbine
             towerCapsule.center = new Vector3(0f, -towerCapsule.radius, 0f);
 
             // --- nacelle -------------------------------------------------------
-            MeshPart(root.transform, "Nacelle", TurbineGeometry.Nacelle, structure, Vector3.up * HubHeight);
+            MeshPart(root.transform, "Nacelle", TurbineGeometry.Nacelle, TurbineLivery.Nacelle, Vector3.up * HubHeight);
 
             var driveTrain = new GameObject("DriveTrain");
             driveTrain.transform.SetParent(root.transform, false);
@@ -162,21 +164,26 @@ namespace Vrar.Turbine
             AxialCylinder(bearing.transform, "Bearing housing", dark, 0f, 2.05f, 0.95f);
             AxialCylinder(bearing.transform, "Front flange", steel, 0.48f, 2.35f, 0.16f);
             AxialCylinder(bearing.transform, "Main shaft", steel, 0.52f, 0.96f, 1.85f);
+            AddFlangeBolts(bearing.transform, dark, 0.57f, 0.91f);
 
             GameObject gearbox = Assembly(train, "Gearbox", new Vector3(0f, 0f, 0.55f));
-            Primitive(gearbox.transform, "Gear casing", PrimitiveType.Cube, dark,
+            Primitive(gearbox.transform, "Gear casing", PrimitiveType.Cube, gearboxPaint,
                 Vector3.zero, new Vector3(2.75f, 2f, 2.25f));
             AxialCylinder(gearbox.transform, "Input flange", steel, 1.12f, 2.0f, 0.35f);
             AxialCylinder(gearbox.transform, "Output flange", steel, -1.18f, 1.3f, 0.46f);
-            AddRibs(gearbox.transform, dark, 4, 2.85f, 2.18f, 0.18f, 0.43f);
+            AddRibs(gearbox.transform, gearboxPaint, 4, 2.85f, 2.18f, 0.18f, 0.43f);
+            AxialCylinder(gearbox.transform, "Input coupling", dark, 1.34f, 0.80f, 0.25f);
+            AddFlangeBolts(gearbox.transform, dark, 1.30f, 0.77f);
 
             GameObject generator = Assembly(train, "Generator", new Vector3(0f, 0f, -3.25f));
-            AxialCylinder(generator.transform, "Stator casing", dark, 0f, 2.24f, 2.45f);
-            AxialCylinder(generator.transform, "Drive coupling", steel, 1.38f, 1.03f, 0.65f);
+            AxialCylinder(generator.transform, "Stator casing", generatorPaint, 0f, 2.24f, 2.45f);
+            AxialCylinder(generator.transform, "Front bearing cover", steel, 1.23f, 2.10f, 0.16f);
+            AxialCylinder(generator.transform, "Drive coupling", dark, 1.38f, 1.03f, 0.65f);
             AxialCylinder(generator.transform, "Fan cover", steel, -1.29f, 2.38f, 0.40f);
             Primitive(generator.transform, "Terminal box", PrimitiveType.Cube, dark,
                 new Vector3(0f, 1.12f, -0.28f), new Vector3(1.12f, 0.43f, 0.84f));
-            AddRibs(generator.transform, dark, 6, 2.38f, 1.52f, 0.12f, 0.31f);
+            AddRibs(generator.transform, generatorPaint, 6, 2.38f, 1.52f, 0.12f, 0.31f);
+            AddFlangeBolts(generator.transform, dark, 1.32f, 0.89f);
 
             GameObject pitch = Assembly(train, "PitchSystem", new Vector3(0f, 0f, NacelleLength / 2f + 1.2f));
             AxialCylinder(pitch.transform, "Actuator carrier", dark, 0f, 1.68f, 1.02f);
@@ -184,7 +191,7 @@ namespace Vrar.Turbine
             {
                 float angle = i * (360f / BladeCount);
                 Quaternion radial = Quaternion.Euler(0f, 0f, angle);
-                GameObject actuator = Primitive(pitch.transform, "Pitch actuator", PrimitiveType.Cylinder, dark,
+                GameObject actuator = Primitive(pitch.transform, "Pitch actuator", PrimitiveType.Cylinder, actuatorPaint,
                     radial * new Vector3(0f, 1.03f, 0f), new Vector3(0.57f, 0.42f, 0.57f));
                 actuator.transform.localRotation = radial;
             }
@@ -207,7 +214,7 @@ namespace Vrar.Turbine
             for (int i = 0; i < BladeCount; i++)
             {
                 GameObject blade = MeshPart(bladeSet.transform, $"Blade_{i + 1}", TurbineGeometry.Blade,
-                    structure, Vector3.zero);
+                    TurbineLivery.Blade, Vector3.zero);
                 blade.transform.localRotation = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
                 blades.Add(blade.transform);
             }
@@ -256,6 +263,19 @@ namespace Vrar.Turbine
             GameObject part = Primitive(parent, name, PrimitiveType.Cylinder, material,
                 Vector3.forward * offset, new Vector3(diameter, length * 0.5f, diameter));
             part.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        }
+
+        private static void AddFlangeBolts(Transform parent, Material material, float front, float radius)
+        {
+            const int count = 6;
+            for (int i = 0; i < count; i++)
+            {
+                float angle = i * (2f * Mathf.PI / count);
+                var position = new Vector3(radius * Mathf.Cos(angle), radius * Mathf.Sin(angle), front);
+                GameObject bolt = Primitive(parent, "Flange bolt", PrimitiveType.Cylinder, material,
+                    position, new Vector3(0.135f, 0.04f, 0.135f));
+                bolt.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            }
         }
 
         private static void AddRibs(Transform parent, Material material, int count, float width, float height,

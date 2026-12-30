@@ -198,14 +198,10 @@ namespace Vrar.Environment
         }
 
         /// <summary>
-        /// The direction the operator stands from a machine, chosen so the machine
-        /// is seen against the blue half of the landscape HDRI. The HDRI's sun sits
-        /// behind yaw ~140°, where the sky washes out to white; a camera looking
-        /// back along yaw 300° has that sun behind it, so the machine is front-lit
-        /// and the sky in shot is the blue part. Spawn and teleport share it, so
-        /// "go to" never turns the view into the glare.
+        /// Ground-level viewing position, offset from the normal operating
+        /// heading so the first view shows the blade span and the nacelle.
         /// </summary>
-        public static readonly Vector2 ViewBearing = new Vector2(0.985f, -0.174f);
+        public static readonly Vector2 ViewBearing = new Vector2(-0.5f, -0.8660254f);
 
         /// <summary>
         /// A spawn point for the avatar: on a pad, clear of the machine.

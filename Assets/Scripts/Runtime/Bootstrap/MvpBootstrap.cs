@@ -87,7 +87,7 @@ namespace Vrar.Bootstrap
             _hud.SetRig(_rig);
 
             _focusFlight = gameObject.AddComponent<ComponentFocusFlight>();
-            _focusFlight.Bind(_rig, _hud.Focus);
+            _focusFlight.Bind(_rig, _hud);
 
             _focusIsolation = gameObject.AddComponent<ComponentFocusIsolation>();
             _focusIsolation.Bind(_rig, _hud.Focus);

@@ -4,39 +4,24 @@ using Vrar.Turbine;
 
 namespace Vrar.Presentation
 {
-    /// <summary>
-    /// Flies the viewer to whichever component is focused.
-    ///
-    /// Owns the framing maths and nothing else: it re-reads the focused avatar's
-    /// world bounds every frame and hands a camera position and aim point to
-    /// <see cref="SimulatedHmdRig"/>. Re-reading rather than framing once matters
-    /// because the rotor turns — a camera framed once at the blade set would
-    /// drift off it within a second.
-    ///
-    /// Silently does nothing when there is no viewer, so tests and headless
-    /// captures can construct the HUD without a camera in the scene.
-    /// </summary>
+    /// <summary>Frames and orbits the selected component in the legacy MVP scene.</summary>
     [DisallowMultipleComponent]
     public sealed class ComponentFocusFlight : MonoBehaviour
     {
-        [SerializeField, Min(0.2f)] private float _fill = 0.62f;
-        [SerializeField, Min(1f)] private float _maxRadius = 22f;
-        [SerializeField, Min(1f)] private float _minDistance = 6f;
-        [SerializeField, Range(0.5f, 2f)] private float _conservativeAspect = 4f / 3f;
+        [SerializeField, Range(0.3f, 1f)] private float _fill = 0.76f;
+        [SerializeField, Min(1f)] private float _minDistance = 4f;
 
         private TurbineRig _rig;
         private SimulatedHmdRig _viewer;
         private Camera _camera;
+        private Light _closeupLight;
+        private HudOverlay _hud;
         private ComponentFocus _focus;
         private bool _returning;
-
-        /// <summary>The pose to fly back to once focus is cleared.</summary>
         private SimulatedHmdRig.CameraPose? _returnPose;
-        private Vector3 _approachDirection;
+        private float _returnFov;
 
         public bool IsActive => _focus != null && _focus.HasFocus && _viewer != null;
-
-        // Exposed for the headless capture diagnostics.
         public SimulatedHmdRig Viewer => _viewer;
         public int LateUpdateTicks { get; private set; }
         public bool Returning => _returning;
@@ -44,13 +29,18 @@ namespace Vrar.Presentation
         public float LastFramingDistance { get; private set; }
         public Vector3 LastTargetPosition { get; private set; }
 
-        public void Bind(TurbineRig rig, ComponentFocus focus)
+        public void Bind(TurbineRig rig, HudOverlay hud)
         {
-            _rig = rig;
-            _focus = focus;
-            _viewer = FindFirstObjectByType<SimulatedHmdRig>();
-            _camera = Camera.main;
+            if (_focus != null)
+            {
+                _focus.Changed -= OnFocusChanged;
+            }
 
+            _rig = rig;
+            _hud = hud;
+            _focus = hud?.Focus;
+            _viewer = FindAnyObjectByType<SimulatedHmdRig>();
+            _camera = Camera.main;
             if (_focus != null)
             {
                 _focus.Changed += OnFocusChanged;
@@ -64,11 +54,21 @@ namespace Vrar.Presentation
             {
                 _focus.Changed -= OnFocusChanged;
             }
+
+            if (_returnPose.HasValue && _camera != null)
+            {
+                _camera.fieldOfView = _returnFov;
+            }
+
+            if (_viewer != null)
+            {
+                _viewer.EndInspectionPose();
+            }
         }
 
         private void OnFocusChanged()
         {
-            if (_focus == null || _viewer == null)
+            if (_focus == null || _viewer == null || _camera == null)
             {
                 return;
             }
@@ -77,21 +77,23 @@ namespace Vrar.Presentation
             {
                 if (_returnPose == null)
                 {
-                    // Remember where focus was entered from. Recapturing on every
-                    // switch would make Escape return to the last part inspected
-                    // rather than to the overview.
                     _returnPose = _viewer.CapturePose();
-                    CaptureApproachDirection();
+                    _returnFov = _camera.fieldOfView;
                 }
 
                 _returning = false;
                 return;
             }
 
-            // Closing focus flies the camera back to where it was when focus was
-            // entered, rather than stranding the viewer over the drive train.
+            _viewer.EndInspectionPose();
+            if (_closeupLight != null)
+            {
+                _closeupLight.enabled = false;
+            }
+
             if (_returnPose.HasValue)
             {
+                _camera.fieldOfView = _returnFov;
                 _viewer.AutoFlyTo(_returnPose.Value.Position, _returnPose.Value.LookAt);
                 _returning = true;
             }
@@ -99,40 +101,6 @@ namespace Vrar.Presentation
             {
                 _viewer.EndAutoFly();
             }
-        }
-
-        /// <summary>
-        /// Fix the direction the camera approaches a component from, taken once
-        /// when focus opens.
-        ///
-        /// Recomputing it every frame from the camera's current position makes the
-        /// target position itself move as the camera moves — the framing chases
-        /// its own tail and the approach curves instead of running straight in.
-        /// </summary>
-        private void CaptureApproachDirection()
-        {
-            _approachDirection = Vector3.zero;
-
-            ComponentAvatar avatar = _rig != null && _focus != null ? _rig.Avatar(_focus.ComponentId) : null;
-            if (avatar == null || !ComponentFraming.TryGetBounds(avatar.transform, out Bounds bounds))
-            {
-                return;
-            }
-
-            Vector3 outward = _viewer.EyePosition - bounds.center;
-            outward.y = 0f;
-            if (outward.sqrMagnitude < 0.01f)
-            {
-                outward = -_viewer.transform.forward;
-                outward.y = 0f;
-            }
-
-            if (outward.sqrMagnitude < 0.01f)
-            {
-                return;
-            }
-
-            _approachDirection = outward.normalized;
         }
 
         private void LateUpdate()
@@ -143,79 +111,55 @@ namespace Vrar.Presentation
                 return;
             }
 
-            if (!IsActive)
+            if (!IsActive || _rig == null || _camera == null)
             {
                 return;
             }
 
-            ComponentAvatar avatar = _rig.Avatar(_focus.ComponentId);
-            if (avatar == null)
+            ComponentAvatar part = _rig.Avatar(_focus.ComponentId);
+            if (part == null)
             {
                 return;
             }
 
-            if (!ComponentFraming.TryGetBounds(avatar.transform, out Bounds bounds))
+            Bounds bounds;
+            bool blades = part.ComponentId == "blade_set" && _rig.Rotor != null;
+            if (blades)
+            {
+                bounds = ComponentFraming.RotorSweep(_rig.Rotor);
+            }
+            else if (!ComponentFraming.TryGetBounds(part.transform, out bounds))
             {
                 return;
             }
 
-            Vector3 eye = _viewer.EyePosition;
-            if (_approachDirection == Vector3.zero)
-            {
-                // No direction was captured (focus opened before a viewer
-                // existed, or the avatar had no bounds yet): fall back to the
-                // current eye, but only for this frame — never persist it.
-                Vector3 fallback = eye - bounds.center;
-                fallback.y = 0f;
-                if (fallback.sqrMagnitude > 0.01f)
-                {
-                    _approachDirection = fallback.normalized;
-                }
-                else
-                {
-                    return;
-                }
-            }
-
-            Vector3 outward = _approachDirection;
-            float distance = ComponentFraming.Distance(bounds, _camera != null ? _camera.fieldOfView : 60f,
-                _fill, _minDistance, _maxRadius, _conservativeAspect);
-            Vector3 position = bounds.center + outward * distance;
-
-            // Stay on the side of the machine the viewer is already on, but never
-            // below the ground plane: the drivetrain sits 80 m up and a low angle
-            // would bury the camera in the terrain.
-            position.y = Mathf.Max(position.y, 1f + _viewer.Height);
-
-            LateUpdateTicks++;
+            Vector3 front = ComponentFraming.FrontAxis(_rig);
+            Vector3 outward = _hud.InspectionDirection(front);
+            float minimum = Mathf.Max(_minDistance,
+                ComponentFraming.FrontClearance(_rig.Rotor, bounds.center, front));
+            float fov = blades ? _returnFov
+                : ComponentFraming.CloseupFov(bounds, front, _camera, minimum, _fill, _returnFov);
+            ComponentFraming.LightCloseup(transform, ref _closeupLight, !blades, bounds.center, outward);
+            float distance = ComponentFraming.ViewDistance(bounds, outward, _camera, fov, _fill, minimum);
             LastBoundsCenter = bounds.center;
             LastFramingDistance = distance;
-            LastTargetPosition = position;
-            _viewer.AutoFlyTo(position, bounds.center);
+            LastTargetPosition = ComponentFraming.OrbitPosition(bounds.center, outward, distance,
+                _rig.transform.position.y);
+
+            _camera.fieldOfView = fov;
+            _viewer.SetInspectionPose(LastTargetPosition, (bounds.center - LastTargetPosition).normalized);
+            LateUpdateTicks++;
         }
 
-        /// <summary>
-        /// Fly home, then hand control back. The flight is not left running after
-        /// arrival: it would keep chasing a stale target and fight the keyboard.
-        /// </summary>
         private void TickReturn()
         {
-            if (_viewer == null || !_viewer.IsAutoFlying)
+            if (_viewer == null || !_viewer.IsAutoFlying ||
+                Vector3.Distance(_viewer.transform.position, _returnPose.Value.Position) < 0.5f)
             {
+                _viewer?.EndAutoFly();
+                _returnPose = null;
                 _returning = false;
-                return;
             }
-
-            if (Vector3.Distance(_viewer.transform.position, _returnPose.Value.Position) > 0.5f)
-            {
-                return;
-            }
-
-            _viewer.AutoFlyTo(_returnPose.Value.Position, _returnPose.Value.LookAt);
-            _viewer.EndAutoFly();
-            _returning = false;
-            _returnPose = null;
-            _approachDirection = Vector3.zero;
         }
     }
 }

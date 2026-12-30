@@ -3,7 +3,6 @@ using UnityEngine;
 
 namespace Vrar.Turbine
 {
-
     internal static class TurbineGeometry
     {
         private static Mesh _tower;
@@ -27,7 +26,7 @@ namespace Vrar.Turbine
             {
                 Vector2 section = sections[ring];
                 return new Vector3(section.y * Mathf.Cos(angle), section.x, section.y * Mathf.Sin(angle));
-            });
+            }, ring => sections[ring].x / TurbineFactory.HubHeight);
         }
 
         private static Mesh BuildNacelle()
@@ -47,7 +46,8 @@ namespace Vrar.Turbine
                     Mathf.Sign(x) * Mathf.Sqrt(Mathf.Abs(x)) * TurbineFactory.NacelleWidth * 0.5f * section.y,
                     Mathf.Sign(y) * Mathf.Sqrt(Mathf.Abs(y)) * TurbineFactory.NacelleHeight * 0.5f * section.y,
                     section.x);
-            });
+            }, ring => (sections[ring].x + 6f) / TurbineFactory.NacelleLength,
+                point => Mathf.Clamp01(0.5f - point.y / TurbineFactory.NacelleHeight));
         }
 
         private static Mesh BuildBlade()
@@ -64,13 +64,15 @@ namespace Vrar.Turbine
                 var section = new Vector3((x - 0.34f) * chord[ring], 0f, profile * chord[ring]);
                 Vector3 twisted = Quaternion.Euler(0f, Mathf.Lerp(18f, -3f, t), 0f) * section;
                 return twisted + new Vector3(1.1f * t * t, span[ring], 1.35f * t * t);
-            });
+            }, ring => span[ring] / TurbineFactory.RotorRadius);
         }
 
         // Each cross-section is wound clockwise when viewed along the loft.
-        private static Mesh Loft(string name, int sides, int rings, Func<int, float, Vector3> point)
+        private static Mesh Loft(string name, int sides, int rings, Func<int, float, Vector3> point,
+            Func<int, float> paintPosition, Func<Vector3, float> across = null)
         {
             var vertices = new Vector3[sides * rings];
+            var uv = new Vector2[vertices.Length];
             var triangles = new int[sides * (rings - 1) * 6];
             int triangle = 0;
 
@@ -80,6 +82,8 @@ namespace Vrar.Turbine
                 {
                     int index = ring * sides + side;
                     vertices[index] = point(ring, side * (2f * Mathf.PI / sides));
+                    float u = across != null ? across(vertices[index]) : 0.5f;
+                    uv[index] = new Vector2(u, paintPosition(ring));
                     if (ring == rings - 1)
                     {
                         continue;
@@ -95,7 +99,7 @@ namespace Vrar.Turbine
                 }
             }
 
-            var mesh = new Mesh { name = name, vertices = vertices, triangles = triangles };
+            var mesh = new Mesh { name = name, vertices = vertices, triangles = triangles, uv = uv };
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;

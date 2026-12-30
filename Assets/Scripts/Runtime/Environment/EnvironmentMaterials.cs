@@ -16,6 +16,7 @@ namespace Vrar.Environment
     public static class EnvironmentMaterials
     {
         public const string ResourceFolder = "Environment";
+        public const string ProceduralSkyShaderName = "VRAR/ProceduralSky";
 
         private static Material _terrain;
         private static Material _grass;
@@ -23,6 +24,7 @@ namespace Vrar.Environment
         private static Material _bark;
         private static Material _rock;
         private static Material _sky;
+        private static Material _proceduralSky;
 
         public static Material Terrain => Load(ref _terrain, "TerrainBlend");
 
@@ -36,9 +38,36 @@ namespace Vrar.Environment
 
         public static Material Sky => Load(ref _sky, "EnvironmentSky");
 
-        /// <summary>Point the active scene's sky at the landscape HDRI.</summary>
-        public static bool ApplySkybox()
+        /// <summary>
+        /// Point the active scene's sky at the procedural cloudy atmosphere, syncing
+        /// its sun and cloud lighting to <paramref name="sun"/> when supplied. Falls
+        /// back to the bundled HDRI material if the shader is unavailable.
+        /// </summary>
+        public static bool ApplySkybox(Light sun = null)
         {
+            Shader procedural = Shader.Find(ProceduralSkyShaderName);
+            if (procedural != null)
+            {
+                if (_proceduralSky == null || _proceduralSky.shader != procedural)
+                {
+                    _proceduralSky = new Material(procedural)
+                    {
+                        name = "ProceduralSky",
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                }
+
+                if (sun != null)
+                {
+                    Vector3 toSun = -sun.transform.forward;
+                    _proceduralSky.SetVector("_SunDir", new Vector4(toSun.x, toSun.y, toSun.z, 0f));
+                }
+
+                RenderSettings.skybox = _proceduralSky;
+                RenderSettings.sun = sun;
+                return true;
+            }
+
             Material sky = Sky;
             if (sky == null)
             {
@@ -46,7 +75,7 @@ namespace Vrar.Environment
             }
 
             RenderSettings.skybox = sky;
-            RenderSettings.sun = null;
+            RenderSettings.sun = sun;
             return true;
         }
 
@@ -59,6 +88,19 @@ namespace Vrar.Environment
             _bark = null;
             _rock = null;
             _sky = null;
+            if (_proceduralSky != null)
+            {
+                if (Application.isPlaying)
+                {
+                    Object.Destroy(_proceduralSky);
+                }
+                else
+                {
+                    Object.DestroyImmediate(_proceduralSky);
+                }
+
+                _proceduralSky = null;
+            }
         }
 
         private static Material Load(ref Material cache, string name)

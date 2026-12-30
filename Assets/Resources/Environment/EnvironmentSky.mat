@@ -8,12 +8,11 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: EnvironmentSky
-  m_Shader: {fileID: 108, guid: 0000000000000000f000000000000000, type: 0}
+  m_Shader: {fileID: 4800000, guid: c880932af3f934129b98c35f45fe915a, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
-  m_InvalidKeywords:
-  - _MAPPING_LATITUDE_LONGITUDE_LAYOUT
+  m_InvalidKeywords: []
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
   m_DoubleSidedGI: 0
@@ -23,20 +22,23 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs:
-    - _MainTex:
-        m_Texture: {fileID: 2800000, guid: 39d3c0b481b4e444cadbdbce249d2a38, type: 3}
-        m_Scale: {x: 1, y: 1}
-        m_Offset: {x: 0, y: 0}
+    m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _Exposure: 1
-    - _ImageType: 0
-    - _Layout: 0
-    - _Mapping: 1
-    - _MirrorOnBack: 0
-    - _Rotation: 0
+    - _CirrusAmount: 0.45
+    - _CloudCoverage: 0.48
+    - _CloudDensity: 1.05
+    - _CloudSpeed: 0.65
+    - _Exposure: 1.08
     m_Colors:
-    - _Tint: {r: 0.5, g: 0.5, b: 0.5, a: 0.5}
+    - _CloudColor: {r: 1, g: 0.98999995, b: 0.96999997, a: 1}
+    - _CloudShadowColor: {r: 0.43999997, g: 0.53, b: 0.65999997, a: 1}
+    - _GroundColor: {r: 0.19999996, g: 0.23999995, b: 0.21999997, a: 1}
+    - _HorizonColor: {r: 0.68, g: 0.76, b: 0.85, a: 1}
+    - _MidSkyColor: {r: 0.29999998, g: 0.53999996, b: 0.8, a: 1}
+    - _SunColor: {r: 1, g: 0.95, b: 0.85, a: 1}
+    - _SunDir: {r: -0.43, g: 0.74, b: 0.51, a: 0}
+    - _WindDir: {r: 0.82, g: 0.57, b: 0, a: 0}
+    - _ZenithColor: {r: 0.09999997, g: 0.28999996, b: 0.62, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

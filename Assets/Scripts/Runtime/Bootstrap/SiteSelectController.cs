@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using Vrar.Fleet;
+using Vrar.Presentation;
 
 namespace Vrar.Bootstrap
 {
@@ -39,10 +40,8 @@ namespace Vrar.Bootstrap
             "Synthetic data demonstrator — every turbine, fault and forecast is simulated by the telemetry service.";
         private const string Controls =
             "UP/DOWN SELECT  ·  ENTER SITE  ·  B BACKEND  ·  IN WORLD: WASD WALK, C VIEW";
-        private const string DossierHeading = "SITE DOSSIER";
-        private const string MachinesHeading = "MACHINES BY RISK";
-        private const string EnterLabel = "ENTER SITE  ›";
-        private const string EnteringLabel = "ENTERING SITE…";
+        private const string EnterLabel = "Enter site  →";
+        private const string EnteringLabel = "Entering site…";
 
         private const float TopBarHeight = 64f;
         private const float FooterHeight = 46f;
@@ -54,14 +53,13 @@ namespace Vrar.Bootstrap
         private const float WideBreakpoint = 880f;
         private const float ReferenceHeight = 900f;
 
-        private static readonly Color PanelFill = new Color(0.04f, 0.05f, 0.07f, 0.96f);
-        private static readonly Color CardFill = new Color(0.05f, 0.06f, 0.08f, 0.94f);
-        private static readonly Color CardHover = new Color(0.12f, 0.14f, 0.18f, 0.97f);
-        private static readonly Color CardSelected = new Color(0.09f, 0.11f, 0.15f, 0.97f);
-        private static readonly Color Accent = new Color(1f, 0.78f, 0.30f);
-        private static readonly Color AccentHover = new Color(1f, 0.86f, 0.48f);
-        private static readonly Color Muted = new Color(0.62f, 0.66f, 0.72f);
-        private static readonly Color Faint = new Color(0.42f, 0.46f, 0.52f);
+        private static readonly Color PanelFill = OperatorPanelTheme.Panel;
+        private static readonly Color CardFill = OperatorPanelTheme.Card;
+        private static readonly Color CardHover = OperatorPanelTheme.Raised;
+        private static readonly Color Accent = OperatorPanelTheme.Accent;
+        private static readonly Color AccentHover = Color.Lerp(Accent, Color.white, 0.18f);
+        private static readonly Color Muted = OperatorPanelTheme.Muted;
+        private static readonly Color Faint = new Color32(130, 154, 177, 255);
         private static readonly Color Hairline = new Color(1f, 1f, 1f, 0.08f);
         private static readonly Color PlateFill = new Color(1f, 1f, 1f, 0.06f);
         private static readonly Color TrackFill = new Color(1f, 1f, 1f, 0.10f);
@@ -72,6 +70,8 @@ namespace Vrar.Bootstrap
 
         private AppState _app;
         private Vector2 _scroll;
+        private Vector2 _dossierScroll;
+        private string _dossierSite;
         private string _status = string.Empty;
         private string _selectedId = string.Empty;
         private bool _entering;
@@ -87,16 +87,6 @@ namespace Vrar.Bootstrap
         private GUIStyle _cardTitle;
         private GUIStyle _cardMeta;
         private GUIStyle _badge;
-        private GUIStyle _index;
-        private GUIStyle _statValue;
-        private GUIStyle _statLabel;
-        private GUIStyle _dossierName;
-        private GUIStyle _dossierMeta;
-        private GUIStyle _healthValue;
-        private GUIStyle _state;
-        private GUIStyle _machineId;
-        private GUIStyle _machineValue;
-        private GUIStyle _machineState;
         private GUIStyle _hint;
         private GUIStyle _hintRight;
         private GUIStyle _smallWhite;
@@ -223,7 +213,7 @@ namespace Vrar.Bootstrap
                 Event.current.mousePosition.y / scale);
 
             Matrix4x4 previousMatrix = GUI.matrix;
-            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(scale, scale, 1f));
 
             try
             {
@@ -256,7 +246,6 @@ namespace Vrar.Bootstrap
                     float detailWidth = contentWidth - listWidth - columnGap;
                     DrawDossier(
                         new Rect(margin + listWidth + columnGap, contentTop, detailWidth, contentHeight),
-                        sites,
                         selected);
                 }
 
@@ -444,7 +433,7 @@ namespace Vrar.Bootstrap
                     origin.y + offset + i * (cardHeight + gap),
                     view.width,
                     cardHeight);
-                DrawCard(card, site, i + 1, selected, pointer, wide);
+                DrawCard(card, site, selected, pointer, wide);
             }
 
             if (scroll)
@@ -453,7 +442,7 @@ namespace Vrar.Bootstrap
             }
         }
 
-        private void DrawCard(Rect card, SiteInfo site, int index, SiteInfo selected, Vector2 pointer, bool wide)
+        private void DrawCard(Rect card, SiteInfo site, SiteInfo selected, Vector2 pointer, bool wide)
         {
             FleetRiskPayload risk = _app.Fleet.RiskPayload;
             int atRisk = FleetRisk.AtRiskCount(risk, site.id);
@@ -466,24 +455,12 @@ namespace Vrar.Bootstrap
             bool isSelected = selected != null && selected.id == site.id;
             bool hover = card.Contains(pointer);
 
-            Fill(card, isSelected ? CardSelected : hover ? CardHover : CardFill);
-            Fill(new Rect(card.x, card.y, card.width, 1f), Hairline);
-            if (isSelected)
-            {
-                Outline(card, new Color(Accent.r, Accent.g, Accent.b, 0.85f));
-            }
+            OperatorPanelTheme.Fill(card, isSelected ? Accent : OperatorPanelTheme.Border, 13f);
+            OperatorPanelTheme.Fill(OperatorPanelTheme.Inset(card, 1f),
+                isSelected || hover ? CardHover : CardFill, 12f);
+            OperatorPanelTheme.Fill(new Rect(card.x + 8f, card.y + 12f, 4f, card.height - 24f), health, 2f);
 
-            // A coloured rail down the left edge: the site's health at a glance,
-            // without relying on the badge's minified digits.
-            Fill(new Rect(card.x, card.y, 4f, card.height), health);
-
-            float pad = 22f;
-            LabelTinted(
-                new Rect(card.xMax - pad - 40f, card.y + 14f, 40f, 18f),
-                index.ToString("00"),
-                _index,
-                isSelected ? Accent : Faint);
-
+            const float pad = 22f;
             // Name and metadata sit in the upper half; the worst machine and the
             // at-risk badge anchor the lower edge, so a card reads the same at the
             // minimum height and when the list stretches to fill the column.
@@ -591,148 +568,66 @@ namespace Vrar.Bootstrap
 
         // --------------------------------------------------------------- dossier
 
-        private void DrawDossier(Rect panel, SiteInfo[] sites, SiteInfo site)
+        private void DrawDossier(Rect panel, SiteInfo site)
         {
-            Fill(panel, PanelFill);
-            Fill(new Rect(panel.x, panel.y, panel.width, AccentBarHeight), Accent);
-
+            OperatorPanelTheme.PanelFrame(panel);
+            Rect inner = OperatorPanelTheme.Inset(panel, 20f);
             if (site == null)
             {
-                Label(
-                    new Rect(panel.x + 28f, panel.y + panel.height * 0.5f - 20f, panel.width - 56f, 40f),
-                    "No site selected",
-                    _emptyTitle);
+                OperatorPanelTheme.Label(inner, "Select a site", 22, Muted, true, TextAnchor.MiddleCenter);
                 return;
             }
 
-            float pad = Mathf.Clamp(panel.width * 0.05f, 22f, 34f);
-            float innerWidth = panel.width - pad * 2f;
-            int index = IndexOf(sites, site) + 1;
-            int count = sites?.Length ?? 0;
+            if (_dossierSite != site.id)
+            {
+                _dossierScroll = Vector2.zero;
+                _dossierSite = site.id;
+            }
 
             FleetRiskPayload risk = _app.Fleet.RiskPayload;
             float worst = FleetRisk.WorstHealth(risk, site.id);
             int atRisk = FleetRisk.AtRiskCount(risk, site.id);
             List<FleetRiskRow> rows = RiskRows(risk, site.id);
-            bool hasRisk = rows.Count > 0;
-            Color health = hasRisk ? FleetRisk.ColorForHealth(worst) : Faint;
+            Color health = rows.Count > 0 ? OperatorPanelTheme.Health(worst) : Muted;
 
-            float y = panel.y + pad;
-            Label(new Rect(panel.x + pad, y, innerWidth - 130f, 16f), DossierHeading, _eyebrow);
-            LabelTinted(
-                new Rect(panel.xMax - pad - 130f, y, 130f, 16f),
-                $"{index:00} / {count:00}",
-                _hintRight,
-                Faint);
-            y += 26f;
+            const float ctaHeight = 42f;
+            const float rowHeight = 39f;
+            var cta = new Rect(inner.x, inner.yMax - ctaHeight, inner.width, ctaHeight);
+            var view = new Rect(inner.x, inner.y, inner.width, Mathf.Max(0f, cta.y - inner.y - 12f));
+            float width = view.width - 13f;
+            _dossierScroll = OperatorPanelTheme.BeginScroll(view, _dossierScroll,
+                new Rect(0f, 0f, width, 225f + Mathf.Max(28f, rows.Count * rowHeight)));
 
-            Label(new Rect(panel.x + pad, y, innerWidth, 44f), site.DisplayName, _dossierName);
-            y += 46f;
+            OperatorPanelTheme.Label(new Rect(0f, 0f, width, 38f), site.DisplayName, 29, OperatorPanelTheme.Text, true);
+            string biome = OperatorPanelTheme.Readable(site.biome);
+            OperatorPanelTheme.Label(new Rect(0f, 39f, width, 21f),
+                $"{biome}  ·  {site.lat:0.00}°, {site.lon:0.00}°", 13, Muted);
+            OperatorPanelTheme.Fill(new Rect(0f, 70f, width, 64f), CardFill, 9f);
+            OperatorPanelTheme.Label(new Rect(13f, 76f, width - 26f, 18f), "Lowest turbine health", 12, Muted);
+            OperatorPanelTheme.Label(new Rect(13f, 95f, 96f, 29f),
+                rows.Count > 0 ? $"{worst:P0}" : "—", 24, health, true);
+            OperatorPanelTheme.Meter(new Rect(111f, 107f, width - 124f, 6f),
+                rows.Count > 0 ? worst : 0f, health);
 
-            string biome = string.IsNullOrEmpty(site.biome) ? "site" : site.biome;
-            Label(
-                new Rect(panel.x + pad, y, innerWidth, 18f),
-                $"{biome.ToUpperInvariant()}   ·   LAT {site.lat:0.00}   LON {site.lon:0.00}",
-                _dossierMeta);
-            y += 30f;
-
-            Fill(new Rect(panel.x + pad, y, innerWidth, 1f), Hairline);
-            y += 20f;
-
-            Label(new Rect(panel.x + pad, y, innerWidth, 16f), "FLEET HEALTH", _eyebrow);
-            y += 18f;
-            LabelTinted(
-                new Rect(panel.x + pad, y, 180f, 52f),
-                hasRisk ? $"{Mathf.RoundToInt(worst * 100f)}%" : "—",
-                _healthValue,
-                health);
-            LabelTinted(
-                new Rect(panel.xMax - pad - 220f, y + 18f, 220f, 20f),
-                hasRisk ? StateText(atRisk, worst) : "NO DATA",
-                _state,
-                health);
-            y += 52f;
-
-            var bar = new Rect(panel.x + pad, y, innerWidth, 8f);
-            Fill(bar, TrackFill);
-            if (hasRisk)
+            DrawStats(new Rect(0f, 143f, width, 51f), site, rows, atRisk);
+            OperatorPanelTheme.Label(new Rect(0f, 201f, width, 23f), "Turbines by risk", 15, OperatorPanelTheme.Text, true);
+            float y = 225f;
+            foreach (FleetRiskRow row in rows)
             {
-                Fill(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(worst), bar.height), health);
+                DrawMachineRow(new Rect(0f, y, width, rowHeight - 5f), row);
+                y += rowHeight;
             }
 
-            y += 24f;
-
-            // The call to action is pinned to the bottom so the dossier reads the
-            // same at every window size; the sections above it give up space first.
-            const float ctaHeight = 52f;
-            var cta = new Rect(panel.x + pad, panel.yMax - pad - ctaHeight, innerWidth, ctaHeight);
-
-            const float statsHeight = 66f;
-            if (y + statsHeight + 24f < cta.y - 96f)
+            if (rows.Count == 0)
             {
-                DrawStats(new Rect(panel.x + pad, y, innerWidth, statsHeight), site, rows, atRisk);
-                y += statsHeight + 24f;
+                OperatorPanelTheme.Label(new Rect(0f, y, width, 25f), "Awaiting fleet telemetry", 13, Muted);
             }
 
-            Label(new Rect(panel.x + pad, y, innerWidth - 120f, 16f), MachinesHeading, _eyebrow);
-            LabelTinted(
-                new Rect(panel.xMax - pad - 120f, y, 120f, 16f),
-                "worst first",
-                _hintRight,
-                Faint);
-            y += 22f;
-
-            const float pitch = 32f;
-            float rowsBottom = cta.y - 28f;
-            int visible = Mathf.FloorToInt((rowsBottom - y) / pitch);
-            if (rows.Count > 0 && visible > 0)
-            {
-                int shown = Mathf.Min(visible, rows.Count);
-                for (int i = 0; i < shown; i++)
-                {
-                    DrawMachineRow(
-                        new Rect(panel.x + pad, y + i * pitch, innerWidth, pitch - 6f),
-                        rows[i]);
-                }
-
-                if (rows.Count > shown)
-                {
-                    LabelTinted(
-                        new Rect(panel.x + pad, y + shown * pitch, innerWidth, 16f),
-                        $"+{rows.Count - shown} more machines",
-                        _hint,
-                        Faint);
-                }
-            }
-            else if (rows.Count == 0)
-            {
-                Label(
-                    new Rect(panel.x + pad, y, innerWidth, 18f),
-                    "no risk data for this site yet",
-                    _hint);
-            }
-
-            LabelTinted(
-                new Rect(panel.x + pad, cta.y - 22f, innerWidth, 16f),
-                "or press ENTER",
-                _hintRight,
-                Faint);
-
-            bool hover = cta.Contains(_pointer);
-            Fill(cta, _entering
-                ? new Color(0.42f, 0.45f, 0.50f, 0.92f)
-                : hover ? AccentHover : Accent);
-
-            if (GUI.Button(cta, GUIContent.none, GUIStyle.none) && !_entering)
+            GUI.EndScrollView();
+            if (OperatorPanelTheme.Button(cta, _entering ? EnteringLabel : EnterLabel, primary: true) && !_entering)
             {
                 StartCoroutine(Enter(site));
             }
-
-            LabelTinted(
-                new Rect(cta.x, cta.y, cta.width, cta.height),
-                _entering ? EnteringLabel : EnterLabel,
-                _button,
-                _entering ? Color.white : Ink);
         }
 
         private void DrawStats(Rect area, SiteInfo site, List<FleetRiskRow> rows, int atRisk)
@@ -756,19 +651,21 @@ namespace Vrar.Bootstrap
             }
 
             string atRiskText = rows.Count > 0 ? atRisk.ToString() : "—";
-            StatTile(new Rect(area.x, area.y, tileWidth, area.height), site.turbine_count.ToString(), "TURBINES");
-            StatTile(new Rect(area.x + tileWidth + gap, area.y, tileWidth, area.height), atRiskText, "AT RISK");
+            StatTile(new Rect(area.x, area.y, tileWidth, area.height), site.turbine_count.ToString(), "Turbines");
+            StatTile(new Rect(area.x + tileWidth + gap, area.y, tileWidth, area.height), atRiskText, "At risk");
             StatTile(
                 new Rect(area.x + (tileWidth + gap) * 2f, area.y, tileWidth, area.height),
                 nearest,
-                "NEAREST CRITICAL");
+                "Nearest critical");
         }
 
-        private void StatTile(Rect rect, string value, string label)
+        private static void StatTile(Rect rect, string value, string label)
         {
-            Fill(rect, PlateFill);
-            Label(new Rect(rect.x + 14f, rect.y + 10f, rect.width - 28f, 30f), value, _statValue);
-            Label(new Rect(rect.x + 14f, rect.y + 40f, rect.width - 28f, 14f), label, _statLabel);
+            OperatorPanelTheme.Fill(rect, CardFill, 8f);
+            OperatorPanelTheme.Label(new Rect(rect.x + 10f, rect.y + 4f, rect.width - 20f, 17f),
+                label, 12, Muted);
+            OperatorPanelTheme.Label(new Rect(rect.x + 10f, rect.y + 20f, rect.width - 20f, 27f),
+                value, 19, OperatorPanelTheme.Text, true);
         }
 
         /// <summary>One coloured segment per machine, worst first.</summary>
@@ -796,34 +693,18 @@ namespace Vrar.Bootstrap
             }
         }
 
-        private void DrawMachineRow(Rect row, FleetRiskRow riskRow)
+        private static void DrawMachineRow(Rect row, FleetRiskRow riskRow)
         {
-            Color health = FleetRisk.ColorFor(riskRow);
-
-            Label(new Rect(row.x, row.y, 46f, row.height), riskRow.turbine_id, _machineId);
-            LabelTinted(
-                new Rect(row.xMax - 104f, row.y, 104f, row.height),
-                StateText(riskRow),
-                _machineState,
-                health);
-            LabelTinted(
-                new Rect(row.xMax - 158f, row.y, 46f, row.height),
-                $"{Mathf.RoundToInt(riskRow.health * 100f)}%",
-                _machineValue,
-                Color.white);
-
-            float barX = row.x + 50f;
-            float barWidth = row.xMax - 170f - barX;
-            if (barWidth <= 8f)
-            {
-                return;
-            }
-
-            var bar = new Rect(barX, row.y + row.height * 0.5f - 3f, barWidth, 6f);
-            Fill(bar, TrackFill);
-            Fill(
-                new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(riskRow.health), bar.height),
-                health);
+            Color health = OperatorPanelTheme.Health(riskRow.health);
+            OperatorPanelTheme.Fill(row, CardFill, 7f);
+            OperatorPanelTheme.Label(new Rect(row.x + 10f, row.y, 63f, row.height),
+                riskRow.turbine_id, 14, OperatorPanelTheme.Text, true);
+            OperatorPanelTheme.Meter(new Rect(row.x + 70f, row.center.y - 2.5f, row.width - 239f, 5f),
+                riskRow.health, health);
+            OperatorPanelTheme.Label(new Rect(row.xMax - 161f, row.y, 63f, row.height),
+                $"{riskRow.health:P0}", 14, health, true, TextAnchor.MiddleRight);
+            OperatorPanelTheme.Chip(new Rect(row.xMax - 91f, row.y + 6f, 80f, 22f),
+                OperatorPanelTheme.Readable(riskRow.health_state), health);
         }
 
         // ------------------------------------------------------------- behaviour
@@ -907,24 +788,6 @@ namespace Vrar.Bootstrap
             }
         }
 
-        private static int IndexOf(SiteInfo[] sites, SiteInfo site)
-        {
-            if (sites == null || site == null)
-            {
-                return 0;
-            }
-
-            for (int i = 0; i < sites.Length; i++)
-            {
-                if (sites[i] != null && sites[i].id == site.id)
-                {
-                    return i;
-                }
-            }
-
-            return 0;
-        }
-
         private static List<FleetRiskRow> RiskRows(FleetRiskPayload payload, string siteId)
         {
             var rows = new List<FleetRiskRow>();
@@ -938,28 +801,6 @@ namespace Vrar.Bootstrap
 
             rows.Sort((left, right) => left.health.CompareTo(right.health));
             return rows;
-        }
-
-        private static string StateText(FleetRiskRow row)
-        {
-            if (row == null)
-            {
-                return "—";
-            }
-
-            return string.IsNullOrEmpty(row.health_state)
-                ? FleetRisk.IsAtRisk(row) ? "AT RISK" : "HEALTHY"
-                : row.health_state.ToUpperInvariant();
-        }
-
-        private static string StateText(int atRisk, float worst)
-        {
-            if (atRisk > 0)
-            {
-                return worst < 0.55f ? "CRITICAL" : "AT RISK";
-            }
-
-            return "HEALTHY";
         }
 
         /// <summary>
@@ -1043,16 +884,6 @@ namespace Vrar.Bootstrap
             _cardTitle = Make(22, FontStyle.Bold, Color.white);
             _cardMeta = Make(13, FontStyle.Normal, Muted);
             _badge = Make(12, FontStyle.Bold, Color.white, TextAnchor.MiddleRight);
-            _index = Make(13, FontStyle.Bold, Color.white, TextAnchor.UpperRight);
-            _statValue = Make(24, FontStyle.Bold, Color.white);
-            _statLabel = Make(9, FontStyle.Bold, Faint);
-            _dossierName = Make(34, FontStyle.Bold, Color.white);
-            _dossierMeta = Make(12, FontStyle.Normal, Muted);
-            _healthValue = Make(46, FontStyle.Bold, Color.white);
-            _state = Make(12, FontStyle.Bold, Color.white, TextAnchor.MiddleRight);
-            _machineId = Make(12, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
-            _machineValue = Make(12, FontStyle.Bold, Color.white, TextAnchor.MiddleRight);
-            _machineState = Make(10, FontStyle.Bold, Color.white, TextAnchor.MiddleRight);
             _hint = Make(11, FontStyle.Normal, Faint);
             _hintRight = Make(11, FontStyle.Normal, Faint, TextAnchor.MiddleRight);
             _smallWhite = Make(12, FontStyle.Bold, Color.white);
@@ -1092,14 +923,6 @@ namespace Vrar.Bootstrap
             GUI.color = color;
             GUI.DrawTexture(rect, Texture2D.whiteTexture);
             GUI.color = previous;
-        }
-
-        private static void Outline(Rect rect, Color color)
-        {
-            Fill(new Rect(rect.x, rect.y, rect.width, 1f), color);
-            Fill(new Rect(rect.x, rect.yMax - 1f, rect.width, 1f), color);
-            Fill(new Rect(rect.x, rect.y, 1f, rect.height), color);
-            Fill(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), color);
         }
 
         private static void Label(Rect rect, string text, GUIStyle style)

@@ -464,9 +464,6 @@ namespace Vrar.Bootstrap
 
         private static void BuildLighting(Transform parent)
         {
-            // The HDRI is the same sky the MVP scene is lit and framed against.
-            EnvironmentMaterials.ApplySkybox();
-
             var lights = new GameObject("Lighting").transform;
             lights.SetParent(parent, false);
 
@@ -474,29 +471,33 @@ namespace Vrar.Bootstrap
             sunObject.transform.SetParent(lights, false);
             var sun = sunObject.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.3f;
-            sun.color = new Color(1f, 0.97f, 0.9f);
+            sun.intensity = 1.35f;
+            sun.color = new Color(1f, 0.97f, 0.90f);
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.77f;
+            sun.shadowStrength = 0.76f;
             sunObject.transform.rotation = Quaternion.Euler(48f, 140f, 0f);
 
             var fillObject = new GameObject("Fill");
             fillObject.transform.SetParent(lights, false);
             var fill = fillObject.AddComponent<Light>();
             fill.type = LightType.Directional;
-            fill.intensity = 0.45f;
-            fill.color = new Color(0.72f, 0.82f, 1f);
+            fill.intensity = 0.48f;
+            fill.color = new Color(0.68f, 0.81f, 1f);
             fillObject.transform.rotation = Quaternion.Euler(35f, -70f, 0f);
 
+            // Sync the procedural cloudy sky to the scene's directional sun.
+            EnvironmentMaterials.ApplySkybox(sun);
+
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.48f, 0.55f, 0.64f);
-            RenderSettings.ambientEquatorColor = new Color(0.32f, 0.34f, 0.33f);
-            RenderSettings.ambientGroundColor = new Color(0.15f, 0.16f, 0.15f);
+            RenderSettings.ambientSkyColor = new Color(0.46f, 0.58f, 0.72f);
+            RenderSettings.ambientEquatorColor = new Color(0.34f, 0.37f, 0.36f);
+            RenderSettings.ambientGroundColor = new Color(0.15f, 0.17f, 0.15f);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogStartDistance = 400f;
-            RenderSettings.fogEndDistance = 1800f;
-            RenderSettings.fogColor = new Color(0.62f, 0.70f, 0.80f);
+            RenderSettings.fogStartDistance = 420f;
+            RenderSettings.fogEndDistance = 1900f;
+            RenderSettings.fogColor = new Color(0.68f, 0.76f, 0.85f);
+            DynamicGI.UpdateEnvironment();
         }
 
         private Material GroundMaterial()
