@@ -9,16 +9,9 @@ namespace Vrar.Presentation
     /// landing, the drone's rotors, the hum of every machine in earshot and the
     /// calls of the herds.
     ///
-    /// Like <see cref="Vrar.Avatar.ProceduralAudio"/>, every clip is synthesised in
-    /// code. The pilot ships no paid or licensed audio, and generating the clips
-    /// keeps the build free of imported assets while still letting the turbine hum
-    /// and the rotor whine be tuned per machine.
-    ///
-    /// Footsteps are driven by distance travelled rather than a timer, so cadence
-    /// follows speed automatically: walking produces steps, sprinting produces
-    /// faster ones, and standing still produces none. The turbine and animal
-    /// sources are ordinary 3D sources, so proximity and direction come from the
-    /// audio engine instead of hand-written volume curves.
+    /// Turbine and livestock recordings play at their sources in the world.
+    /// Boots and wind use lightweight procedural clips, and the drone's loop
+    /// crossfades into the mix as the operator changes flight mode.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class WorldAudio : MonoBehaviour
@@ -27,11 +20,11 @@ namespace Vrar.Presentation
 
         [Header("Mix")]
         [SerializeField, Range(0f, 1f)] private float _masterVolume = 0.8f;
-        [SerializeField, Range(0f, 1f)] private float _ambientVolume = 0.14f;
+        [SerializeField, Range(0f, 1f)] private float _ambientVolume = 0.085f;
 
         [Header("Proximity")]
-        [SerializeField, Min(10f)] private float _turbineRange = 850f;
-        [SerializeField, Min(10f)] private float _animalRange = 240f;
+        [SerializeField, Min(10f)] private float _turbineRange = 520f;
+        [SerializeField, Min(10f)] private float _animalRange = 150f;
 
         private PlayerAvatar _avatar;
         private AudioClip[] _footstepClips;
@@ -39,19 +32,27 @@ namespace Vrar.Presentation
         private AudioClip _landClip;
         private AudioClip _droneClip;
         private AudioClip _turbineClip;
-        private AudioClip[] _animalClips;
+        private AudioClip[] _sheepClips;
+        private AudioClip[] _cattleClips;
         private AudioClip _windClip;
 
         private AudioSource _footstepSource;
         private AudioSource _droneSource;
         private AudioSource _windSource;
         private AudioSource[] _animalSources;
-        private readonly List<AudioSource> _turbineSources = new List<AudioSource>();
+        private sealed class TurbineEmitter
+        {
+            public TurbineView View;
+            public AudioSource Source;
+            public float PitchOffset;
+        }
+
+        private readonly List<TurbineEmitter> _turbineSources = new List<TurbineEmitter>();
 
         private Vector3 _lastFeet;
         private float _stepDistance;
         private float _animalTimer;
-        private int _nextAnimalSource;
+        private Animal _lastCaller;
         private bool _wasGrounded = true;
         private bool _bound;
 
@@ -60,7 +61,7 @@ namespace Vrar.Presentation
         public AudioClip LandClip => _landClip;
         public AudioClip DroneClip => _droneClip;
         public AudioClip TurbineClip => _turbineClip;
-        public AudioClip AnimalClip => _animalClips != null && _animalClips.Length > 0 ? _animalClips[0] : null;
+        public AudioClip AnimalClip => _sheepClips?[0];
         public AudioClip WindClip => _windClip;
         public AudioSource DroneSource => _droneSource;
         public AudioSource WindSource => _windSource;
@@ -118,14 +119,20 @@ namespace Vrar.Presentation
             };
             _jumpClip = BuildJumpClip();
             _landClip = BuildLandClip();
-            _droneClip = BuildDroneClip();
-            _turbineClip = BuildTurbineClip();
-            _animalClips = new[]
-            {
-                BuildAnimalClip(138f, 2.1f, 1.35f, 0.16f),
-                BuildAnimalClip(196f, 5.6f, 0.95f, 0.10f)
-            };
+            _droneClip = Resources.Load<AudioClip>("WorldSounds/DroneRotor");
+            _turbineClip = Resources.Load<AudioClip>("WorldSounds/TurbineRotor");
+            _sheepClips = LoadCalls("Sheep");
+            _cattleClips = LoadCalls("Cattle");
             _windClip = BuildWindClip();
+        }
+
+        private static AudioClip[] LoadCalls(string species)
+        {
+            return new[]
+            {
+                Resources.Load<AudioClip>($"WorldSounds/{species}01"),
+                Resources.Load<AudioClip>($"WorldSounds/{species}02")
+            };
         }
 
         private void BuildAmbient()
@@ -153,7 +160,8 @@ namespace Vrar.Presentation
             _droneSource.clip = _droneClip;
             _droneSource.loop = true;
             _droneSource.volume = 0f;
-            _droneSource.spatialBlend = 0.5f;
+            _droneSource.spatialBlend = 0.28f;
+            _droneSource.priority = 100;
             _droneSource.rolloffMode = AudioRolloffMode.Linear;
             _droneSource.minDistance = 2f;
             _droneSource.maxDistance = 60f;
@@ -170,7 +178,8 @@ namespace Vrar.Presentation
                 source.playOnAwake = false;
                 source.spatialBlend = 1f;
                 source.rolloffMode = AudioRolloffMode.Linear;
-                source.minDistance = 10f;
+                source.minDistance = 7f;
+                source.priority = 145;
                 source.maxDistance = _animalRange;
                 source.dopplerLevel = 0f;
                 source.volume = _masterVolume;
@@ -180,9 +189,16 @@ namespace Vrar.Presentation
 
         private void BuildTurbineSource(TurbineView view)
         {
-            var go = new GameObject("TurbineHum_" + view.Id);
+            if (_turbineClip == null)
+            {
+                return;
+            }
+
+            var go = new GameObject("TurbineRotor_" + view.Id);
             go.transform.SetParent(transform, false);
-            go.transform.position = view.WorldPosition + Vector3.up * 4f;
+            go.transform.position = view.Rig?.Rotor != null
+                ? view.Rig.Rotor.position
+                : view.WorldPosition + Vector3.up * Turbine.TurbineFactory.HubHeight;
 
             AudioSource source = go.AddComponent<AudioSource>();
             source.clip = _turbineClip;
@@ -190,32 +206,57 @@ namespace Vrar.Presentation
             source.playOnAwake = false;
             source.spatialBlend = 1f;
             source.rolloffMode = AudioRolloffMode.Linear;
-            source.minDistance = 24f;
+            source.minDistance = 32f;
             source.maxDistance = _turbineRange;
-            source.volume = _masterVolume * 0.95f;
+            source.volume = 0f;
             source.dopplerLevel = 0f;
-
-            // A field of machines never runs in lockstep. Detuning each source also
-            // stops the identical loops from summing into one phasey drone when the
-            // operator stands between two turbines.
-            int hash = view.Id != null ? view.Id.GetHashCode() : 0;
-            float offset = Mathf.Abs(hash % 1000) / 1000f;
-            source.pitch = Mathf.Lerp(0.88f, 1.12f, offset);
-            source.time = offset * _turbineClip.length;
+            source.priority = 155;
             source.Play();
-            _turbineSources.Add(source);
+            source.timeSamples = Random.Range(0, _turbineClip.samples);
+
+            // A slight detune and a different loop phase keep neighbouring
+            // machines from sounding like one large source.
+            _turbineSources.Add(new TurbineEmitter
+            {
+                View = view,
+                Source = source,
+                PitchOffset = Random.Range(0.95f, 1.05f)
+            });
         }
 
         private void Update()
         {
+            float deltaTime = Time.deltaTime;
+            UpdateTurbines(deltaTime);
             if (_avatar == null)
             {
                 return;
             }
 
+            Vector3 displacement = _avatar.Feet - _lastFeet;
+            Vector3 planar = new Vector3(displacement.x, 0f, displacement.z);
+            float speed = deltaTime > 0f && displacement.sqrMagnitude < 100f ? planar.magnitude / deltaTime : 0f;
             UpdateFootsteps();
-            UpdateDrone();
+            UpdateDrone(deltaTime, speed);
             UpdateAnimals();
+        }
+
+        private void UpdateTurbines(float deltaTime)
+        {
+            float blend = 1f - Mathf.Exp(-2.4f * deltaTime);
+            foreach (TurbineEmitter turbine in _turbineSources)
+            {
+                if (turbine.View.Rig?.Rotor != null)
+                {
+                    turbine.Source.transform.position = turbine.View.Rig.Rotor.position;
+                }
+
+                float rpm = turbine.View.Rig?.LastFrame?.environment?.rotor_rpm ?? 12.6f;
+                float rotation = Mathf.InverseLerp(0.25f, 14f, rpm);
+                float pitch = turbine.PitchOffset * Mathf.Lerp(0.68f, 1.10f, rotation);
+                turbine.Source.pitch = Mathf.Lerp(turbine.Source.pitch, pitch, blend);
+                turbine.Source.volume = Mathf.Lerp(turbine.Source.volume, _masterVolume * 0.65f * rotation, blend);
+            }
         }
 
         private void UpdateFootsteps()
@@ -279,20 +320,20 @@ namespace Vrar.Presentation
             _footstepSource.PlayOneShot(clip, volume * _masterVolume);
         }
 
-        private void UpdateDrone()
+        private void UpdateDrone(float deltaTime, float speed)
         {
-            if (_avatar.IsDrone)
+            bool flying = _avatar.IsDrone && _droneClip != null;
+            if (flying && !_droneSource.isPlaying)
             {
-                if (!_droneSource.isPlaying)
-                {
-                    _droneSource.Play();
-                }
-
-                _droneSource.volume = Mathf.Lerp(_droneSource.volume, _masterVolume * 0.42f, 8f * Time.deltaTime);
-                _droneSource.pitch = Mathf.Lerp(0.92f, 1.16f,
-                    Mathf.InverseLerp(0f, 40f, _avatar.PlanarSpeed));
+                _droneSource.Play();
             }
-            else if (_droneSource.isPlaying)
+
+            float load = Mathf.InverseLerp(0f, 55f, speed);
+            float volume = flying ? _masterVolume * Mathf.Lerp(0.23f, 0.34f, load) : 0f;
+            float blend = 1f - Mathf.Exp(-9f * deltaTime);
+            _droneSource.volume = Mathf.Lerp(_droneSource.volume, volume, blend);
+            _droneSource.pitch = Mathf.Lerp(_droneSource.pitch, Mathf.Lerp(0.96f, 1.15f, load), blend);
+            if (!flying && _droneSource.isPlaying && _droneSource.volume < 0.002f)
             {
                 _droneSource.Stop();
             }
@@ -306,41 +347,44 @@ namespace Vrar.Presentation
                 return;
             }
 
-            _animalTimer = Random.Range(2.4f, 5.6f);
-
-            Animal nearest = null;
-            float best = _animalRange * _animalRange;
-            Vector3 from = _avatar.Feet;
-            IReadOnlyList<Animal> animals = Animal.Active;
-            for (int i = 0; i < animals.Count; i++)
+            _animalTimer = Random.Range(4.5f, 10f);
+            Animal caller = null;
+            float sum = 0f;
+            Vector3 listener = _avatar.Camera != null ? _avatar.Camera.transform.position : _avatar.Feet;
+            foreach (Animal animal in Animal.Active)
             {
-                Animal animal = animals[i];
-                if (animal == null)
+                if (animal == null || animal.Species == LivestockSpecies.Deer)
                 {
                     continue;
                 }
 
-                float dx = animal.transform.position.x - from.x;
-                float dz = animal.transform.position.z - from.z;
-                float distance = dx * dx + dz * dz;
-                if (distance < best)
+                float proximity = 1f - Mathf.Clamp01(Vector3.Distance(listener, animal.transform.position) / _animalRange);
+                float weight = proximity * proximity * (animal == _lastCaller ? 0.15f : 1f);
+                sum += weight;
+                if (weight > 0f && Random.value * sum < weight)
                 {
-                    best = distance;
-                    nearest = animal;
+                    caller = animal;
                 }
             }
 
-            if (nearest == null || _animalSources == null)
+            if (caller == null)
             {
                 return;
             }
 
-            AudioSource source = _animalSources[_nextAnimalSource];
-            _nextAnimalSource = (_nextAnimalSource + 1) % _animalSources.Length;
-            source.transform.position = nearest.transform.position + Vector3.up * 2f;
-            source.clip = _animalClips[Random.Range(0, _animalClips.Length)];
-            source.pitch = Random.Range(0.82f, 1.18f);
-            source.volume = _masterVolume * Random.Range(0.55f, 0.85f);
+            AudioSource source = System.Array.Find(_animalSources, emitter => !emitter.isPlaying);
+            AudioClip[] clips = caller.Species == LivestockSpecies.Cattle ? _cattleClips : _sheepClips;
+            AudioClip clip = clips[Random.Range(0, clips.Length)];
+            if (source == null || clip == null)
+            {
+                return;
+            }
+
+            _lastCaller = caller;
+            source.transform.position = caller.transform.TransformPoint(new Vector3(0f, 1.02f, 0.70f));
+            source.clip = clip;
+            source.pitch = Random.Range(0.94f, 1.06f);
+            source.volume = _masterVolume * Random.Range(0.48f, 0.68f);
             source.Play();
         }
 
@@ -429,93 +473,6 @@ namespace Vrar.Presentation
         }
 
         /// <summary>
-        /// Rotor whine: a low fundamental with its harmonics plus a thin hiss.
-        /// Every partial completes a whole number of cycles in the clip, so the
-        /// loop joins without a click.
-        /// </summary>
-        private static AudioClip BuildDroneClip()
-        {
-            const float duration = 2f;
-            int samples = Mathf.CeilToInt(SampleRate * duration);
-            float[] data = new float[samples];
-
-            for (int i = 0; i < samples; i++)
-            {
-                float t = (float)i / SampleRate;
-                float rotor = Mathf.Sin(2f * Mathf.PI * 82f * t) * 0.5f
-                              + Mathf.Sin(2f * Mathf.PI * 164f * t) * 0.24f
-                              + Mathf.Sin(2f * Mathf.PI * 246f * t) * 0.12f;
-                float wobble = 0.78f + 0.22f * Mathf.Sin(2f * Mathf.PI * 12f * t);
-                float hiss = Mathf.Sin(2f * Mathf.PI * 1200f * t) * 0.05f
-                             + Mathf.Sin(2f * Mathf.PI * 1490f * t) * 0.04f
-                             + Mathf.Sin(2f * Mathf.PI * 1830f * t) * 0.03f;
-                data[i] = (rotor * wobble + hiss) * 0.45f;
-            }
-
-            return MakeClip("DroneRotors", data);
-        }
-
-        /// <summary>
-        /// A machine in operation: drivetrain hum at the blade-pass rate, with a
-        /// slow whoosh as each blade passes the tower. Four seconds long and made
-        /// only of whole-cycle partials, so it loops cleanly.
-        /// </summary>
-        private static AudioClip BuildTurbineClip()
-        {
-            const float duration = 4f;
-            int samples = Mathf.CeilToInt(SampleRate * duration);
-            float[] data = new float[samples];
-
-            for (int i = 0; i < samples; i++)
-            {
-                float t = (float)i / SampleRate;
-                float hum = Mathf.Sin(2f * Mathf.PI * 42f * t) * 0.5f
-                            + Mathf.Sin(2f * Mathf.PI * 84f * t) * 0.28f
-                            + Mathf.Sin(2f * Mathf.PI * 126f * t) * 0.18f
-                            + Mathf.Sin(2f * Mathf.PI * 210f * t) * 0.10f
-                            + Mathf.Sin(2f * Mathf.PI * 336f * t) * 0.05f;
-                float blade = 0.62f + 0.38f * Mathf.Sin(2f * Mathf.PI * 0.75f * t);
-                float whoosh = Mathf.Sin(2f * Mathf.PI * 180f * t) * 0.09f
-                               + Mathf.Sin(2f * Mathf.PI * 237f * t) * 0.07f
-                               + Mathf.Sin(2f * Mathf.PI * 331f * t) * 0.05f
-                               + Mathf.Sin(2f * Mathf.PI * 420f * t) * 0.03f;
-                data[i] = (hum * blade + whoosh) * 0.5f;
-            }
-
-            return MakeClip("TurbineHum", data);
-        }
-
-        /// <summary>
-        /// A call from the herd: a voiced tone with vibrato and a couple of
-        /// harmonics, enveloped like a moo or a bleat depending on the pitch and
-        /// vibrato rate passed in.
-        /// </summary>
-        private static AudioClip BuildAnimalClip(float baseHz, float vibratoHz, float duration, float vibratoDepth)
-        {
-            int samples = Mathf.CeilToInt(SampleRate * duration);
-            float[] data = new float[samples];
-            float phase = 0f;
-
-            for (int i = 0; i < samples; i++)
-            {
-                float t = (float)i / SampleRate;
-                float frequency = baseHz * (1f + vibratoDepth * Mathf.Sin(2f * Mathf.PI * vibratoHz * t));
-                phase += 2f * Mathf.PI * frequency / SampleRate;
-
-                float attack = Mathf.Clamp01(t / 0.12f);
-                float release = Mathf.Clamp01((duration - t) / (duration * 0.45f));
-                float envelope = attack * release;
-
-                float voice = Mathf.Sin(phase) * 0.6f
-                              + Mathf.Sin(phase * 2f) * 0.22f
-                              + Mathf.Sin(phase * 3f) * 0.09f;
-                data[i] = voice * envelope * 0.5f;
-            }
-
-            return MakeClip("AnimalCall", data);
-        }
-
-        /// <summary>
         /// A bed of wind. Noise is generated twice as long as the clip and the tail
         /// is crossfaded into the head, so the loop has no seam.
         /// </summary>
@@ -575,8 +532,6 @@ namespace Vrar.Presentation
         {
             DestroyClip(_jumpClip);
             DestroyClip(_landClip);
-            DestroyClip(_droneClip);
-            DestroyClip(_turbineClip);
             DestroyClip(_windClip);
 
             if (_footstepClips != null)
@@ -587,12 +542,14 @@ namespace Vrar.Presentation
                 }
             }
 
-            if (_animalClips != null)
+            if (_droneSource != null)
             {
-                foreach (AudioClip clip in _animalClips)
-                {
-                    DestroyClip(clip);
-                }
+                Destroy(_droneSource);
+            }
+
+            if (_footstepSource != null)
+            {
+                Destroy(_footstepSource);
             }
         }
 

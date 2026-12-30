@@ -38,6 +38,13 @@ All six texture maps and the HDRI are 1k, chosen against the pilot's binding
 constraint — an 8 GB unified-memory machine (PRD §6.12). Total download is
 roughly 7.5 MB.
 
+## Fleet soundscape
+
+The fleet scene uses edited CC0 field recordings for turbines and livestock and an original
+generated quadcopter effect. See [World sounds](Assets/Resources/WorldSounds/README.md) for
+recording credits and processing details. The MVP fault alarm and simulated drivetrain remain
+procedural.
+
 ## Dimensional ground truth
 
 No imported geometry is dimensioned to an OEM turbine. Proportions come from the

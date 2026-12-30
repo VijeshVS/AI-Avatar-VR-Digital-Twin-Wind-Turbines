@@ -9,9 +9,8 @@ using Vrar.Presentation;
 namespace Vrar.Tests
 {
     /// <summary>
-    /// The world soundscape: every clip is generated rather than imported, the
-    /// drone loop follows the flight mode, and each machine gets its own spatial
-    /// hum so proximity is what makes it audible.
+    /// Verify imported recordings, spatial turbine emitters, and mode changes
+    /// in the world soundscape.
     /// </summary>
     public class WorldAudioTests
     {
@@ -62,7 +61,7 @@ namespace Vrar.Tests
         }
 
         [UnityTest]
-        public IEnumerator EverySoundIsSynthesisedInCode()
+        public IEnumerator WorldClipsLoadAndTheWindLoops()
         {
             WorldAudio audio = CreateAudio();
             yield return null;
@@ -71,7 +70,10 @@ namespace Vrar.Tests
             Assert.That(audio.FootstepClip.samples, Is.GreaterThan(0));
             Assert.That(audio.JumpClip, Is.Not.Null, "jumping needs a take-off sound");
             Assert.That(audio.LandClip, Is.Not.Null, "landing needs an impact");
-            Assert.That(audio.DroneClip, Is.Not.Null, "the drone needs rotors");
+            Assert.That(audio.DroneClip, Is.SameAs(Resources.Load<AudioClip>("WorldSounds/DroneRotor")));
+            Assert.That(audio.DroneClip.length, Is.GreaterThan(5f));
+            Assert.That(Resources.Load<AudioClip>("WorldSounds/Cattle01"), Is.Not.Null);
+            Assert.That(Resources.Load<AudioClip>("WorldSounds/Sheep02"), Is.Not.Null);
             Assert.That(audio.TurbineClip, Is.Not.Null, "a machine needs an operating hum");
             Assert.That(audio.AnimalClip, Is.Not.Null, "the herds need a call");
             Assert.That(audio.WindClip, Is.Not.Null, "the site needs an ambient bed");
@@ -126,6 +128,13 @@ namespace Vrar.Tests
 
             avatar.SetDroneMode(false);
             yield return null;
+            Assert.That(audio.DroneSource.volume, Is.GreaterThan(0.002f),
+                "the release should fade instead of cutting the loop");
+            for (int i = 0; i < 45; i++)
+            {
+                yield return null;
+            }
+
             Assert.That(audio.DroneSource.isPlaying, Is.False,
                 "walking must stop the rotors");
         }

@@ -76,6 +76,7 @@ namespace Vrar.Environment
 
         /// <summary>World-space solid radius. Twice this is the gap to the next animal.</summary>
         public float Footprint => _footprint;
+        public LivestockSpecies Species { get; internal set; }
 
         public static Animal Spawn(Transform parent, Vector3 position, float scale,
             Color bodyColour, float walkSpeed, int seed, Vector3 home, float homeRadius,
