@@ -806,6 +806,13 @@ canvas {
 
 .diagnosis { display: flex; flex-wrap: wrap; gap: 6px; }
 
+.fault-diagnosis { flex-basis: 100%; display: grid; gap: 8px; margin-top: 8px; }
+.fault-diagnosis h4 { color: var(--ink); font-size: 13px; margin: 0; }
+.fault-diagnosis p { color: var(--info-muted); font-size: 12px; line-height: 1.5; margin: 0; }
+.fault-finding { padding: 10px 12px; border: 1px solid #dbe6f4; border-radius: 8px; background: #f6f9fd; }
+.fault-finding strong { color: var(--ink); font-size: 12px; }
+.fault-finding ul { margin: 6px 0 0; padding-left: 18px; color: var(--info-muted); font-size: 12px; line-height: 1.5; }
+
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 .tools-label {

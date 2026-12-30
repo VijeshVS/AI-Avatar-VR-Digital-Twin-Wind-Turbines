@@ -204,11 +204,52 @@ def test_assistant_endpoint_shape() -> None:
         "t",
         "scenario",
         "worst",
+        "fault_diagnosis",
+        "turbine_id",
     }
     assert payload["source"] == "rules"
     assert isinstance(payload["actions"], list)
     assert payload["scenario"] == "gearbox_degradation"
+    assert payload["turbine_id"] == "T1"
     assert payload["worst"]["id"] in {"gearbox", "main_bearing"}
+
+
+def test_structured_diagnosis_reports_measured_evidence_and_excludes_suspect_sensors() -> None:
+    from telemetry.diagnosis import assess
+
+    healthy = frame_at(100.0, "nominal")
+    faulty = frame_at(100.0, "gearbox_degradation")
+    assert assess(healthy, {})["findings"] == []
+
+    diagnosis = assess(faulty, {})
+    gearbox = next(f for f in diagnosis["findings"] if f["component_id"] == "gearbox")
+    assert {e["signal"] for e in gearbox["evidence"]} == {
+        "gearbox_vibration_mm_s", "gearbox_temp_rise_c"
+    }
+    assert all(e["value"] > e["warning"] for e in gearbox["evidence"])
+
+    suspect = assess(faulty, {"gearbox": {"sensor_faults": ["gearbox_temp_c"]}})
+    assert not any(f["component_id"] == "gearbox" for f in suspect["findings"])
+    assert suspect["suspect_sensors"] == ["gearbox_temp_c"]
+
+
+def test_assistant_assesses_the_selected_turbine() -> None:
+    response = client.post("/api/assistant", json={"turbine_id": "T2", "t": 100.0, "scenario": "nominal"})
+    assert response.status_code == 200
+    assert response.json()["turbine_id"] == "T2"
+    assert client.post("/api/assistant", json={"turbine_id": "unknown"}).status_code == 404
+
+
+@pytest.mark.parametrize("scenario,component", [
+    ("gearbox_degradation", "gearbox"),
+    ("generator_overheat", "generator"),
+    ("blade_imbalance", "blade_set"),
+    ("pitch_fault", "pitch_system"),
+])
+def test_assistant_returns_diagnosis_for_fault_scenarios(scenario: str, component: str) -> None:
+    response = client.post("/api/assistant", json={"question": "What's wrong?", "t": 100.0, "scenario": scenario})
+    assert response.status_code == 200
+    assert any(f["component_id"] == component for f in response.json()["fault_diagnosis"]["findings"])
 
 
 def test_prognosis_endpoint_shape() -> None:
