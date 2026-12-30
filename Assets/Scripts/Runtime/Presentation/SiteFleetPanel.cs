@@ -52,6 +52,7 @@ namespace Vrar.Presentation
         private const float HeaderHeight = 161f;
         private const float GoWidth = 68f;
         private const float StatTileGap = 8f;
+        private const float ReadingHeight = 36f;
 
         /// <summary>
         /// Space kept clear at the bottom of the window for the control hint, so
@@ -258,9 +259,11 @@ namespace Vrar.Presentation
             EnvironmentPayload environment = frame?.environment;
             string status = turbine.Client?.Connected == true ? "Live telemetry"
                 : frame != null ? "Offline · last received readings" : "Awaiting telemetry";
-            string health = risk == null ? "—" : $"{risk.health:P0}  ·  {Readable(risk.health_state)}";
+            string health = risk != null ? $"{risk.health:P0}  ·  {Readable(risk.health_state)}"
+                : frame?.components?.Length > 0 ? $"{frame.WorstHealth():P0}" : "—";
 
-            const float contentHeight = 430f;
+            const float headerHeight = 55f;
+            const float contentHeight = headerHeight + 14 * ReadingHeight + 4f;
             _scroll = GUI.BeginScrollView(view, _scroll, new Rect(0f, 0f, width, contentHeight), false, true);
             GUI.Label(new Rect(0f, 0f, width - 76f, 27f), turbine.Id, HeaderStyle());
             GUI.Label(new Rect(0f, 28f, width, 22f), status, SmallStyle());
@@ -269,16 +272,22 @@ namespace Vrar.Presentation
                 _world.TeleportTo(turbine.Id);
             }
 
-            float y = 55f;
+            float y = headerHeight;
             DrawReading(width, ref y, "Health", health);
-            DrawReading(width, ref y, "Failure forecast", risk == null ? "—" : Readable(risk.ttf_band));
+            string forecast = risk?.days_to_critical > 0f
+                ? $"{risk.days_to_critical:0.0} days" : Readable(risk?.ttf_band);
+            DrawReading(width, ref y, "Failure forecast", forecast);
+            DrawReading(width, ref y, "Risk score", risk == null ? "—" : $"{risk.risk_score:P0}");
+            DrawReading(width, ref y, "Fleet rank", risk?.rank > 0 ? risk.rank.ToString() : "—");
             DrawReading(width, ref y, "Active events", risk == null ? "—" : risk.event_count.ToString());
             DrawReading(width, ref y, "Wind speed", environment == null ? "—" : $"{environment.wind_speed_ms:0.0} m/s");
             DrawReading(width, ref y, "Rotor speed", environment == null ? "—" : $"{environment.rotor_rpm:0.0} rpm");
             DrawReading(width, ref y, "Active power", environment == null ? "—" : $"{environment.active_power_kw:N0} kW");
+            DrawReading(width, ref y, "Rated power", turbine.Info?.rated_power > 0f ? $"{turbine.Info.rated_power:N0} kW" : "—");
             DrawReading(width, ref y, "Ambient temperature", environment == null ? "—" : $"{environment.ambient_temp_c:0.0} °C");
             DrawReading(width, ref y, "Yaw", environment == null ? "—" : $"{environment.yaw_deg:0.0}°");
             DrawReading(width, ref y, "Asset time", frame == null ? "—" : $"{frame.asset_time_h:N0} h");
+            DrawReading(width, ref y, "Telemetry tick", frame != null ? frame.tick.ToString() : "—");
             DrawReading(width, ref y, "Distance", $"{Vector3.Distance(_world.AvatarPosition, turbine.WorldPosition):N0} m");
             GUI.EndScrollView();
         }
@@ -289,7 +298,7 @@ namespace Vrar.Presentation
             GUI.Label(new Rect(3f, y + 2f, width * 0.52f, 29f), label, SmallStyle());
             GUI.Label(new Rect(width * 0.53f, y + 2f, width * 0.47f - 3f, 29f), value,
                 ValueStyle());
-            y += 36f;
+            y += ReadingHeight;
         }
 
         private void DrawAlertFeed(Rect view)
