@@ -61,7 +61,9 @@ namespace Vrar.Tests
             Assert.That(blades.GetComponentsInChildren<Renderer>(true).Length, Is.EqualTo(TurbineFactory.BladeCount));
 
             Avatar.ComponentAvatar generator = _rig.Avatar("generator");
-            Assert.That(generator.GetComponentsInChildren<Renderer>(true).Length, Is.EqualTo(1));
+            Assert.That(generator.GetComponentsInChildren<Renderer>(true).Length, Is.GreaterThan(1));
+            Assert.That(_rig.Rotor.GetComponentsInChildren<MeshFilter>(), Has.Some.Matches<MeshFilter>(
+                filter => filter.sharedMesh.name == "Twisted rotor airfoil"));
         }
 
         [UnityTest]

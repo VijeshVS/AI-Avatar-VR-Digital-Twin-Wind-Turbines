@@ -4,15 +4,8 @@ using UnityEngine;
 namespace Vrar.Environment
 {
     /// <summary>
-    /// A grazing animal built from primitives, with a wander behaviour and a
-    /// procedural walk.
-    ///
-    /// Built in code rather than imported because the CC0 catalogues reachable
-    /// without a browser session carry no Unity-native animated quadrupeds: the
-    /// Kenney animal pack is PNG sprites only, and the CC0 GitHub animal repos use
-    /// minetest's .b3d, which Unity does not import (PRD FR-1.2). Everything here
-    /// is therefore licence-clean by construction, and the animation is driven by
-    /// the same code that moves the animal, so gait and speed can never disagree.
+    /// A grazing quadruped with a lightweight body, an articulated head and a
+    /// procedural gait driven by the animal's movement.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class Animal : MonoBehaviour
@@ -337,69 +330,89 @@ namespace Vrar.Environment
             }
         }
 
-        /// <summary>
-        /// Body, head, legs and tail.
-        ///
-        /// Two materials rather than one: a flat single-tone animal reads as a
-        /// grey blob at any distance, and the contrast at the leg/head boundary
-        /// and along the back is most of what makes the silhouette legible.
-        /// </summary>
         private void BuildBody(Color bodyColour)
         {
+            bool sheep = bodyColour.r > 0.67f;
+            bool deer = !sheep && bodyColour.r - bodyColour.g > 0.115f;
             Material coat = LivestockMaterial(bodyColour);
-            Material dark = LivestockMaterial(bodyColour * 0.52f);
-            Material feature = LivestockMaterial(new Color(0.06f, 0.05f, 0.05f));
+            Material shadedCoat = LivestockMaterial(bodyColour * 0.82f);
+            Material dark = LivestockMaterial(bodyColour * (sheep ? 0.30f : 0.53f));
+            Material feature = LivestockMaterial(new Color(0.055f, 0.042f, 0.037f));
+            Material muzzle = LivestockMaterial(sheep ? new Color(0.18f, 0.16f, 0.14f)
+                : new Color(0.34f, 0.25f, 0.22f));
 
             var body = new GameObject("Body");
             body.transform.SetParent(transform, false);
-            body.transform.localPosition = new Vector3(0f, 1.05f, 0f);
+            body.transform.localPosition = new Vector3(0f, 0.93f, 0f);
             _bodyRest = body.transform.localPosition;
 
-            // Torso, with a darker saddle over the spine.
-            AddBox(body.transform, new Vector3(0f, 0f, 0f), new Vector3(0.62f, 0.62f, 1.35f), coat);
-            AddBox(body.transform, new Vector3(0f, 0.22f, -0.1f), new Vector3(0.55f, 0.26f, 1.1f), dark);
-            AddBox(body.transform, new Vector3(0f, 0.28f, -0.55f), new Vector3(0.5f, 0.36f, 0.5f), coat);
+            float girth = sheep ? 0.70f : deer ? 0.49f : 0.73f;
+            float depth = sheep ? 1.24f : 1.44f;
+            AddPart(body.transform, "Torso", Vector3.zero, new Vector3(girth, 0.65f, depth), coat);
+            AddPart(body.transform, "Shoulders", new Vector3(0f, 0.025f, 0.40f),
+                new Vector3(girth * 0.90f, 0.63f, 0.65f), coat);
+            AddPart(body.transform, "Rump", new Vector3(0f, 0.02f, -0.43f),
+                new Vector3(girth * 0.86f, 0.59f, 0.58f), shadedCoat);
+            if (sheep)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    float z = -0.46f + 0.23f * i;
+                    AddPart(body.transform, "Fleece", new Vector3(0f, 0.12f + 0.02f * (i % 2), z),
+                        new Vector3(0.69f - 0.04f * Mathf.Abs(i - 2), 0.53f, 0.46f), coat);
+                }
+            }
 
-            // Neck and head as a separate pivot so grazing can dip them.
             var neck = new GameObject("Neck");
             neck.transform.SetParent(body.transform, false);
-            neck.transform.localPosition = new Vector3(0f, 0.2f, 0.6f);
+            neck.transform.localPosition = new Vector3(0f, 0.08f, 0.49f);
+            float headHeight = sheep ? 0.32f : deer ? 0.54f : 0.25f;
+            float headWidth = sheep ? 0.26f : deer ? 0.23f : 0.39f;
+            AddPart(neck.transform, "Neck", new Vector3(0f, headHeight * 0.38f, 0.14f),
+                new Vector3(headWidth * 1.15f, headHeight + 0.30f, 0.39f), coat);
+            AddPart(neck.transform, "Head", new Vector3(0f, headHeight, 0.33f),
+                new Vector3(headWidth, 0.29f, 0.53f), sheep ? dark : coat);
+            AddPart(neck.transform, "Muzzle", new Vector3(0f, headHeight - 0.05f, 0.53f),
+                new Vector3(headWidth * 0.88f, 0.18f, 0.20f), muzzle);
 
-            AddBox(neck.transform, new Vector3(0f, 0.28f, 0.18f), new Vector3(0.26f, 0.62f, 0.3f), coat);
-            AddBox(neck.transform, new Vector3(0f, 0.62f, 0.34f), new Vector3(0.28f, 0.3f, 0.52f), coat);
-            // Muzzle and eyes: the three marks that make a block read as a face.
-            AddBox(neck.transform, new Vector3(0f, 0.55f, 0.58f), new Vector3(0.2f, 0.16f, 0.16f), dark);
-            foreach (int side in new[] { -1, 1 })
+            for (int side = -1; side <= 1; side += 2)
             {
-                AddBox(neck.transform, new Vector3(side * 0.145f, 0.66f, 0.44f),
-                    new Vector3(0.03f, 0.06f, 0.05f), feature);
-                AddBox(neck.transform, new Vector3(side * 0.17f, 0.55f, 0.72f),
-                    new Vector3(0.05f, 0.16f, 0.1f), coat);
+                AddPart(neck.transform, "Eye", new Vector3(side * headWidth * 0.45f, headHeight + 0.055f, 0.40f),
+                    new Vector3(0.037f, 0.046f, 0.061f), feature);
+                AddPart(neck.transform, "Ear", new Vector3(side * headWidth * 0.63f, headHeight + 0.12f, 0.20f),
+                    deer ? new Vector3(0.10f, 0.25f, 0.08f) : new Vector3(0.23f, 0.095f, 0.12f), dark)
+                    .localRotation = Quaternion.Euler(-15f, side * -18f, side * (deer ? -30f : 19f));
+                if (!sheep && !deer)
+                {
+                    AddPart(neck.transform, "Horn", new Vector3(side * 0.19f, headHeight + 0.14f, 0.19f),
+                        new Vector3(0.065f, 0.15f, 0.065f), LivestockMaterial(new Color(0.72f, 0.63f, 0.47f)))
+                        .localRotation = Quaternion.Euler(0f, 0f, side * -35f);
+                }
             }
 
             _head = neck.transform;
 
-            // Legs pivot from the top so they swing from the hip, not the foot.
             for (int i = 0; i < 4; i++)
             {
                 bool front = i < 2;
-                float x = (i % 2 == 0 ? -1f : 1f) * 0.24f;
-                float z = front ? 0.45f : -0.48f;
+                float x = (i % 2 == 0 ? -1f : 1f) * girth * 0.32f;
+                float z = front ? 0.43f : -0.48f;
 
                 var leg = new GameObject($"Leg{i}");
                 leg.transform.SetParent(body.transform, false);
-                leg.transform.localPosition = new Vector3(x, -0.18f, z);
-                AddBox(leg.transform, new Vector3(0f, -0.32f, 0f), new Vector3(0.16f, 0.66f, 0.18f), coat);
-                // Hoof: a dark band at the ground, which is what stops the legs
-                // reading as sticks vanishing into the grass.
-                AddBox(leg.transform, new Vector3(0f, -0.62f, 0f), new Vector3(0.18f, 0.12f, 0.2f), dark);
+                leg.transform.localPosition = new Vector3(x, -0.17f, z);
+                AddPart(leg.transform, "Upper leg", new Vector3(0f, -0.17f, front ? 0f : -0.045f),
+                    new Vector3(deer ? 0.12f : 0.21f, 0.44f, front ? 0.19f : 0.25f), shadedCoat);
+                AddPart(leg.transform, "Shin", new Vector3(0f, -0.49f, 0f),
+                    new Vector3(0.095f, 0.45f, 0.106f), dark);
+                AddPart(leg.transform, "Hoof", new Vector3(0f, -0.706f, 0.025f),
+                    new Vector3(0.127f, 0.108f, 0.17f), feature);
                 _legs[i] = leg.transform;
             }
 
-            var tail = new GameObject("Tail");
-            tail.transform.SetParent(body.transform, false);
-            tail.transform.localPosition = new Vector3(0f, 0.18f, -0.76f);
-            AddBox(tail.transform, new Vector3(0f, -0.14f, -0.06f), new Vector3(0.08f, 0.34f, 0.08f), dark);
+            AddPart(body.transform, "Tail", new Vector3(0f, sheep || deer ? 0.02f : -0.13f, -depth * 0.48f),
+                new Vector3(0.084f, sheep || deer ? 0.19f : 0.49f, 0.11f), dark)
+                .localRotation = Quaternion.Euler(sheep ? 37f : 13f, 0f, 0f);
         }
 
         private static readonly Dictionary<Color, Material> MaterialCache = new Dictionary<Color, Material>();
@@ -433,32 +446,9 @@ namespace Vrar.Environment
             return material;
         }
 
-        private static void AddBox(Transform parent, Vector3 local, Vector3 size, Material material)
+        private static Transform AddPart(Transform parent, string name, Vector3 local, Vector3 size, Material material)
         {
-            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            cube.name = "Part";
-            cube.transform.SetParent(parent, false);
-            cube.transform.localPosition = local;
-            cube.transform.localScale = size;
-
-            Collider collider = cube.GetComponent<Collider>();
-            if (collider != null)
-            {
-                // These are built at scene-build time, in edit mode, where Destroy
-                // is deferred and unsafe: the colliders would outlive the scene
-                // they belonged to and crash the runtime. Matches the guard in
-                // TurbineFactory.Primitive.
-                if (Application.isPlaying)
-                {
-                    Destroy(collider);
-                }
-                else
-                {
-                    DestroyImmediate(collider);
-                }
-            }
-
-            cube.GetComponent<MeshRenderer>().sharedMaterial = material;
+            return Turbine.TurbineFactory.Primitive(parent, name, PrimitiveType.Sphere, material, local, size).transform;
         }
     }
 }

@@ -223,9 +223,10 @@ namespace Vrar.Tests
                     "the scatter must plant something to collide with");
 
                 Vector3 trunk = ObstacleField.Position(0);
-                Vector3 baseOfTrunk = new Vector3(trunk.x, 1f, trunk.z);
-                Assert.That(Physics.OverlapSphere(baseOfTrunk, 0.2f).Length, Is.GreaterThan(0),
-                    "there must be a collider where a trunk stands");
+                Vector3 approach = new Vector3(trunk.x, 1f, trunk.z - 5f);
+                Assert.That(Physics.Raycast(approach, Vector3.forward, out RaycastHit hit, 5f), Is.True,
+                    "the trunk collider must intersect the approach");
+                Assert.That(hit.collider.name, Is.EqualTo("trunk_colliders"));
 
                 // Approach the trunk from five metres away. Position the walker
                 // before the controller registers with physics, or its actor
@@ -244,10 +245,8 @@ namespace Vrar.Tests
                     yield return null;
                 }
 
-                Vector3 flat = walker.transform.position - trunk;
-                flat.y = 0f;
-                Assert.That(flat.magnitude, Is.GreaterThan(0.5f),
-                    "the trunk must stop the operator instead of letting them walk through the tree");
+                Assert.That(walker.transform.position.z, Is.LessThan(trunk.z - 0.5f),
+                    "the trunk must stop the operator before they pass through the tree");
             }
             finally
             {

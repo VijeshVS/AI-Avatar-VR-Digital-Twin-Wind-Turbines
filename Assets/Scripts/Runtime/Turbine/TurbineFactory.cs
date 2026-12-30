@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Vrar.Turbine
 {
     /// <summary>
-    /// Builds the notional 3.6 MW turbine from Unity primitives.
+    /// Builds a geared utility-scale turbine with shared meshes and telemetry-driven assemblies.
     ///
     /// Everything is procedural on purpose: the pilot is zero-paid-asset, and a
     /// procedural rig also means the PlayMode tests can assert the structure
@@ -120,8 +120,14 @@ namespace Vrar.Turbine
             Material dark = FlatMaterial(new Color(0.30f, 0.32f, 0.35f));
 
             // --- tower ---------------------------------------------------------
-            Primitive(root.transform, "Tower", PrimitiveType.Cylinder, structure,
-                new Vector3(0f, HubHeight / 2f, 0f), new Vector3(6f, HubHeight / 2f, 6f));
+            MeshPart(root.transform, "Tower", TurbineGeometry.Tower, structure, Vector3.zero);
+            Material concrete = FlatMaterial(new Color(0.48f, 0.46f, 0.42f), 0.08f);
+            Primitive(root.transform, "Foundation collar", PrimitiveType.Cylinder, concrete,
+                new Vector3(0f, 0.18f, 0f), new Vector3(8f, 0.18f, 8f));
+            Primitive(root.transform, "Service hatch", PrimitiveType.Cube, dark,
+                new Vector3(0f, 1.72f, -2.96f), new Vector3(1.05f, 2.35f, 0.12f));
+            Primitive(root.transform, "Entry step", PrimitiveType.Cube, concrete,
+                new Vector3(0f, 0.24f, -3.25f), new Vector3(1.35f, 0.45f, 0.78f));
 
             // The tower is solid. A dedicated proxy with no renderer, so the
             // avatar host's vibration cannot shake the thing the player is
@@ -143,37 +149,44 @@ namespace Vrar.Turbine
             towerCapsule.center = new Vector3(0f, -towerCapsule.radius, 0f);
 
             // --- nacelle -------------------------------------------------------
-            GameObject nacelle = Primitive(
-                root.transform, "Nacelle", PrimitiveType.Cube, structure,
-                new Vector3(0f, HubHeight, 0f),
-                new Vector3(NacelleWidth, NacelleHeight, NacelleLength));
+            MeshPart(root.transform, "Nacelle", TurbineGeometry.Nacelle, structure, Vector3.up * HubHeight);
 
-            // The nacelle mesh is scaled, and a child inherits its parent's scale, so the
-            // drive train is parented to the rig root: metres here are metres out.
             var driveTrain = new GameObject("DriveTrain");
             driveTrain.transform.SetParent(root.transform, false);
             driveTrain.transform.localPosition = new Vector3(0f, HubHeight, 0f);
             Transform train = driveTrain.transform;
 
-            // Drive train along +Z, mounted on top of the nacelle so every avatar stays
-            // visible: a sealed housing would hide the very thing the PoC shows.
-            GameObject bearing = Primitive(
-                train, "MainBearing", PrimitiveType.Cylinder, dark,
-                new Vector3(0f, 1.7f, 2.6f), new Vector3(1.8f, 1.1f, 1.8f));
-            bearing.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            // Gearbox and generator sit behind the main bearing, inside the service housing.
+            GameObject bearing = Assembly(train, "MainBearing", new Vector3(0f, 0.04f, 3.35f));
+            AxialCylinder(bearing.transform, "Bearing housing", dark, 0f, 2.05f, 0.95f);
+            AxialCylinder(bearing.transform, "Front flange", dark, 0.48f, 2.35f, 0.16f);
+            AxialCylinder(bearing.transform, "Main shaft", dark, 0.52f, 0.96f, 1.85f);
 
-            GameObject gearbox = Primitive(
-                train, "Gearbox", PrimitiveType.Cube, dark,
-                new Vector3(0f, 2.4f, 0.4f), new Vector3(3f, 3f, 2.6f));
+            GameObject gearbox = Assembly(train, "Gearbox", new Vector3(0f, 0f, 0.55f));
+            Primitive(gearbox.transform, "Gear casing", PrimitiveType.Cube, dark,
+                Vector3.zero, new Vector3(2.75f, 2f, 2.25f));
+            AxialCylinder(gearbox.transform, "Input flange", dark, 1.12f, 2.0f, 0.35f);
+            AxialCylinder(gearbox.transform, "Output flange", dark, -1.18f, 1.3f, 0.46f);
+            AddRibs(gearbox.transform, dark, 4, 2.85f, 2.18f, 0.18f, 0.43f);
 
-            GameObject generator = Primitive(
-                train, "Generator", PrimitiveType.Cylinder, dark,
-                new Vector3(0f, 1.8f, -3.2f), new Vector3(2.6f, 1.7f, 2.6f));
-            generator.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            GameObject generator = Assembly(train, "Generator", new Vector3(0f, 0f, -3.25f));
+            AxialCylinder(generator.transform, "Stator casing", dark, 0f, 2.24f, 2.45f);
+            AxialCylinder(generator.transform, "Drive coupling", dark, 1.38f, 1.03f, 0.65f);
+            AxialCylinder(generator.transform, "Fan cover", dark, -1.29f, 2.38f, 0.40f);
+            Primitive(generator.transform, "Terminal box", PrimitiveType.Cube, dark,
+                new Vector3(0f, 1.12f, -0.28f), new Vector3(1.12f, 0.43f, 0.84f));
+            AddRibs(generator.transform, dark, 6, 2.38f, 1.52f, 0.12f, 0.31f);
 
-            GameObject pitch = Primitive(
-                train, "PitchSystem", PrimitiveType.Sphere, dark,
-                new Vector3(0f, 1.4f, 4.2f), new Vector3(1.4f, 1.1f, 1.4f));
+            GameObject pitch = Assembly(train, "PitchSystem", new Vector3(0f, 0f, NacelleLength / 2f + 1.2f));
+            AxialCylinder(pitch.transform, "Actuator carrier", dark, 0f, 1.68f, 1.02f);
+            for (int i = 0; i < BladeCount; i++)
+            {
+                float angle = i * (360f / BladeCount);
+                Quaternion radial = Quaternion.Euler(0f, 0f, angle);
+                GameObject actuator = Primitive(pitch.transform, "Pitch actuator", PrimitiveType.Cylinder, dark,
+                    radial * new Vector3(0f, 1.03f, 0f), new Vector3(0.57f, 0.42f, 0.57f));
+                actuator.transform.localRotation = radial;
+            }
 
             // --- rotor ---------------------------------------------------------
             GameObject rotorObject = new GameObject("Rotor");
@@ -182,7 +195,7 @@ namespace Vrar.Turbine
 
             Transform rotor = rotorObject.transform;
             Primitive(rotor, "Hub", PrimitiveType.Sphere, structure,
-                Vector3.zero, new Vector3(5f, 5f, 5f));
+                Vector3.zero, new Vector3(4.45f, 4.45f, 4.90f));
 
             // The blade set is its own avatar host so its expression colours the
             // blades only, never the whole machine.
@@ -192,21 +205,9 @@ namespace Vrar.Turbine
             var blades = new List<Transform>();
             for (int i = 0; i < BladeCount; i++)
             {
-                // Unity's cube is one unit across, so the scale is the blade's size
-                // in metres: a RotorRadius-long blade centred RotorRadius/2 above
-                // the hub puts the root at the hub and the tip RotorRadius out.
-                GameObject blade = Primitive(
-                    bladeSet.transform, $"Blade_{i + 1}", PrimitiveType.Cube, structure,
-                    Vector3.zero, new Vector3(2.6f, RotorRadius, 0.5f));
-
-                // Turn first, then move the offset out along the turned axis. Moving
-                // a blade to the same unturned point and rotating it there pivots
-                // every blade about its own centre, so all three overlap at a single
-                // point and the rotor reads as a six-spoke star rather than a Y.
-                Quaternion sweep = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
-                float rootOffset = RotorRadius / 2f + 1.5f;
-                blade.transform.localRotation = sweep;
-                blade.transform.localPosition = sweep * new Vector3(0f, rootOffset, 0f);
+                GameObject blade = MeshPart(bladeSet.transform, $"Blade_{i + 1}", TurbineGeometry.Blade,
+                    structure, Vector3.zero);
+                blade.transform.localRotation = Quaternion.Euler(0f, 0f, i * (360f / BladeCount));
                 blades.Add(blade.transform);
             }
 
@@ -222,6 +223,41 @@ namespace Vrar.Turbine
             TurbineRig rig = root.AddComponent<TurbineRig>();
             rig.Assign(avatars, rotor, bladeSet.transform, blades);
             return rig;
+        }
+
+        private static GameObject Assembly(Transform parent, string name, Vector3 localPosition)
+        {
+            var part = new GameObject(name);
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = localPosition;
+            return part;
+        }
+
+        private static GameObject MeshPart(Transform parent, string name, Mesh mesh, Material material, Vector3 position)
+        {
+            GameObject part = Assembly(parent, name, position);
+            part.AddComponent<MeshFilter>().sharedMesh = mesh;
+            part.AddComponent<MeshRenderer>().sharedMaterial = material;
+            return part;
+        }
+
+        private static void AxialCylinder(Transform parent, string name, Material material,
+            float offset, float diameter, float length)
+        {
+            GameObject part = Primitive(parent, name, PrimitiveType.Cylinder, material,
+                Vector3.forward * offset, new Vector3(diameter, length * 0.5f, diameter));
+            part.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        }
+
+        private static void AddRibs(Transform parent, Material material, int count, float width, float height,
+            float thickness, float spacing)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                float z = (i - (count - 1) * 0.5f) * spacing;
+                Primitive(parent, "Cooling rib", PrimitiveType.Cube, material, Vector3.forward * z,
+                    new Vector3(width, height, thickness));
+            }
         }
 
         private static Avatar.ComponentAvatar AvatarFor(GameObject host, string id, string label)
