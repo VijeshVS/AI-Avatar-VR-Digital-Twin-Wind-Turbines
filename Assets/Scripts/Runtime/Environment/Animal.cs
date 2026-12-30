@@ -330,6 +330,7 @@ namespace Vrar.Environment
             }
         }
 
+        /// <summary>Build the body's visual parts around the leg and neck pivots.</summary>
         private void BuildBody(Color bodyColour)
         {
             bool sheep = bodyColour.r > 0.67f;

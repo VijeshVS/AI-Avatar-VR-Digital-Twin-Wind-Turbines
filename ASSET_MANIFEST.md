@@ -13,11 +13,11 @@ the vegetation and the boulders are all generated from code at scene-build time:
 
 | Asset | Generator | Notes |
 | --- | --- | --- |
-| Wind turbine | `TurbineFactory.cs` | Unity primitives, real-world scale |
+| Wind turbine | `TurbineFactory.cs` | Tapered tower, nacelle and twisted airfoils at utility scale |
 | Terrain | `TerrainBuilder.cs` | Analytic ridged/fbm heightfield, 224² grid |
-| Conifers, boulders | `LandscapeProps.cs` | Primitives, batched into combined meshes |
+| Conifers, boulders | `LandscapeProps.cs` | Batched fir variants, trunk proxies and rounded boulders |
 | Grass | `GrassField.cs` + `GrassWind.shader` | Procedural blades, wind in the vertex stage |
-| Sheep, cattle, deer | `Animal.cs`, `Livestock.cs` | Primitives, procedural gait and wander |
+| Sheep, cattle, deer | `Animal.cs`, `Livestock.cs` | Species-shaped bodies, procedural gait and wander |
 | Terrain shader | `Assets/Shaders/TerrainBlend.shader` | Hand-written URP HLSL |
 | Grass shader | `Assets/Shaders/GrassWind.shader` | Hand-written URP HLSL |
 | Drivetrain hum, alarm | `ProceduralAudio.cs` | Synthesised at runtime, no audio files |
